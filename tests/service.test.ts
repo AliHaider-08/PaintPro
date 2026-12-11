@@ -1,0 +1,716 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { initialize } from "../electron/database";
+import { StoreService } from "../electron/service";
+import { backup, restore, verifyBackup } from "../electron/backups";
+import { report, reportNames } from "../electron/reports";
+import { invoiceHtml } from "../electron/printing";
+import { excelWorkbook } from "../electron/excel";
+import { unzipSync, strFromU8 } from "fflate";
+import path from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+const services: StoreService[] = [];
+afterEach(async () => {
+  await Promise.all(services.splice(0).map((s) => s.db.$disconnect()));
+});
+async function fixture(stock = 20) {
+  const directory = path.resolve("test-results", crypto.randomUUID());
+  await mkdir(directory, { recursive: true });
+  const file = path.join(directory, "test.db");
+  const migrations = path.resolve("prisma/migrations");
+  const s = new StoreService(await initialize(file, migrations));
+  services.push(s);
+  await s.setup({
+    name: "Test Admin",
+    username: "admin",
+    password: "testing-secret-123",
+    shopName: "Test Store",
+    currency: "PKR",
+  });
+  const brand = await s.saveMaster({
+      entity: "brand",
+      values: { name: "Test Brand" },
+    }),
+    category = await s.saveMaster({
+      entity: "category",
+      values: { name: "Test Category" },
+    });
+  const product = await s.saveMaster({
+    entity: "product",
+    values: {
+      name: "Test Paint",
+      sku: "PAINT-1",
+      brandId: brand.id,
+      categoryId: category.id,
+    },
+  });
+  const unit = await s.db.unit.findFirstOrThrow({ where: { symbol: "L" } });
+  const variant = await s.saveMaster({
+    entity: "variant",
+    values: {
+      productId: product.id,
+      packageSize: "1 liter",
+      unitId: unit.id,
+      capacity: 1,
+      cost: 100,
+      retail: 150,
+      wholesale: 130,
+      minimum: 3,
+      openingStock: stock,
+      barcode: "TEST-001",
+    },
+  });
+  const supplier = await s.saveMaster({
+      entity: "supplier",
+      values: { name: "Test Supplier" },
+    }),
+    customer = await s.saveMaster({
+      entity: "customer",
+      values: { name: "Test Customer", creditLimit: 5000 },
+    });
+  const account = await s.db.cashAccount.findFirstOrThrow();
+  const sale = (quantity = 1, paid = 150, discount = 0) =>
+    s.sale({
+      mode: "Retail",
+      customerId: customer.id,
+      discount,
+      items: [{ variantId: variant.id, quantity }],
+      payment: { amount: paid, accountId: account.id, method: "Cash" },
+    });
+  return {
+    s,
+    file,
+    directory,
+    migrations,
+    brand,
+    category,
+    product,
+    unit,
+    variant,
+    supplier,
+    customer,
+    account,
+    sale,
+  };
+}
+describe("PaintPro transactional operations", () => {
+  it("initializes an empty configurable store and restarts without duplicate seed records", async () => {
+    const f = await fixture();
+    const snap = await f.s.snapshot();
+    expect(snap.sales).toHaveLength(0);
+    expect(snap.settings.shopName).toBe("Test Store");
+    await f.s.db.$disconnect();
+    f.s.db = await initialize(f.file, f.migrations);
+    expect(await f.s.db.role.count()).toBe(3);
+    expect(
+      await f.s.db.stockBalance.findUniqueOrThrow({
+        where: { variantId: f.variant.id },
+      }),
+    ).toMatchObject({ quantity: 20000 });
+  });
+  it("supports multiple brands and independent package stock, prices, and unique barcodes", async () => {
+    const f = await fixture();
+    await f.s.saveMaster({ entity: "brand", values: { name: "Second Brand" } });
+    await f.s.saveMaster({
+      entity: "variant",
+      values: {
+        productId: f.product.id,
+        packageSize: "20 liter bucket",
+        unitId: f.unit.id,
+        capacity: 20,
+        cost: 1500,
+        retail: 2400,
+        wholesale: 2200,
+        openingStock: 5,
+        barcode: "BUCKET-20",
+      },
+    });
+    expect(await f.s.db.brand.count()).toBe(2);
+    expect(
+      (await f.s.snapshot()).variants.map((v) => v.stock?.quantity),
+    ).toEqual([20000, 5000]);
+    await expect(
+      f.s.saveMaster({
+        entity: "variant",
+        values: {
+          productId: f.product.id,
+          packageSize: "Duplicate",
+          unitId: f.unit.id,
+          cost: 0,
+          retail: 0,
+          wholesale: 0,
+          openingStock: 2,
+          barcode: "TEST-001",
+        },
+      }),
+    ).rejects.toThrow();
+    expect(await f.s.db.productVariant.count()).toBe(2);
+  });
+  it("deducts retail sales atomically with cash and cost snapshots", async () => {
+    const f = await fixture();
+    await f.sale(2, 300);
+    const s = await f.s.snapshot();
+    expect(s.sales[0]).toMatchObject({
+      total: 30000,
+      cogs: 20000,
+      outstanding: 0,
+    });
+    expect(s.variants[0].stock?.quantity).toBe(18000);
+    expect(s.accounts[0].balance).toBe(30000);
+    expect(s.movements[0].type).toBe("SALE");
+  });
+  it("uses wholesale and customer-specific pricing from the database", async () => {
+    const f = await fixture();
+    await f.s.sale({
+      mode: "Wholesale",
+      items: [{ variantId: f.variant.id, quantity: 1 }],
+      payment: { amount: 130, accountId: f.account.id },
+    });
+    await f.s.saveMaster({
+      entity: "customerPrice",
+      values: {
+        customerId: f.customer.id,
+        variantId: f.variant.id,
+        price: 120,
+      },
+    });
+    await f.sale(1, 120);
+    expect((await f.s.snapshot()).sales[0].total).toBe(12000);
+  });
+  it("rejects negative stock and rolls back every financial change", async () => {
+    const f = await fixture(1);
+    await expect(f.sale(2, 300)).rejects.toThrow("Insufficient stock");
+    expect(await f.s.db.sale.count()).toBe(0);
+    expect(await f.s.db.cashTransaction.count()).toBe(0);
+    expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(1000);
+  });
+  it("enforces credit limits and disallows anonymous credit", async () => {
+    const f = await fixture(100);
+    await expect(f.sale(40, 0)).rejects.toThrow("credit limit");
+    await expect(
+      f.s.sale({
+        mode: "Retail",
+        items: [{ variantId: f.variant.id, quantity: 1 }],
+        payment: { amount: 0 },
+      }),
+    ).rejects.toThrow("Select a customer");
+  });
+  it("settles partial credit through multiple payments without adding revenue", async () => {
+    const f = await fixture();
+    const sale = await f.sale(2, 100);
+    await f.s.payment({
+      kind: "customer",
+      partyId: f.customer.id,
+      invoiceId: sale.id,
+      amount: 50,
+      accountId: f.account.id,
+    });
+    await f.s.payment({
+      kind: "customer",
+      partyId: f.customer.id,
+      invoiceId: sale.id,
+      amount: 150,
+      accountId: f.account.id,
+    });
+    const s = await f.s.snapshot();
+    expect(s.sales).toHaveLength(1);
+    expect(s.sales[0].outstanding).toBe(0);
+    expect(s.customers[0].balance).toBe(0);
+    expect(s.accounts[0].balance).toBe(30000);
+    await expect(
+      f.s.payment({
+        kind: "customer",
+        partyId: f.customer.id,
+        invoiceId: sale.id,
+        amount: 1,
+        accountId: f.account.id,
+      }),
+    ).rejects.toThrow("exceeds");
+  });
+  it("supports opening balance collections separately from invoices", async () => {
+    const f = await fixture();
+    const c = await f.s.saveMaster({
+      entity: "customer",
+      values: {
+        name: "Opening Customer",
+        openingBalance: 500,
+        creditLimit: 1000,
+      },
+    });
+    await f.s.payment({
+      kind: "customer",
+      partyId: c.id,
+      amount: 200,
+      accountId: f.account.id,
+    });
+    expect(
+      (await f.s.snapshot()).customers.find((x) => x.id === c.id)?.balance,
+    ).toBe(30000);
+  });
+  it("receives purchases with landed cost and supplier balances", async () => {
+    const f = await fixture(0);
+    await f.s.purchase({
+      supplierId: f.supplier.id,
+      items: [{ variantId: f.variant.id, quantity: 10, price: 100 }],
+      discount: 100,
+      charges: 50,
+      payment: { amount: 200, accountId: f.account.id },
+    });
+    const s = await f.s.snapshot();
+    expect(s.variants[0].stock?.quantity).toBe(10000);
+    expect(s.variants[0].cost).toBe(9500);
+    expect(s.suppliers[0].balance).toBe(75000);
+    expect(s.accounts[0].balance).toBe(-20000);
+  });
+  it("keeps purchase orders out of stock and accounts until received once", async () => {
+    const f = await fixture(0);
+    const p = await f.s.purchase({
+      supplierId: f.supplier.id,
+      status: "ORDERED",
+      items: [{ variantId: f.variant.id, quantity: 5, price: 80 }],
+      payment: { amount: 0 },
+    });
+    expect((await f.s.snapshot()).variants[0].stock?.quantity || 0).toBe(0);
+    expect(await f.s.partyBalance(f.s.db, "supplier", f.supplier.id)).toBe(0);
+    await f.s.receive({ id: p.id });
+    expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(5000);
+    await expect(f.s.receive({ id: p.id })).rejects.toThrow("already");
+  });
+  it("calculates weighted average costs for later purchases", async () => {
+    const f = await fixture(10);
+    await f.s.purchase({
+      supplierId: f.supplier.id,
+      items: [{ variantId: f.variant.id, quantity: 10, price: 200 }],
+      payment: { amount: 0 },
+    });
+    expect((await f.s.snapshot()).variants[0].cost).toBe(15000);
+  });
+  it("does not count supplier settlements as operating expenses", async () => {
+    const f = await fixture();
+    const p = await f.s.purchase({
+      supplierId: f.supplier.id,
+      items: [{ variantId: f.variant.id, quantity: 1, price: 100 }],
+      payment: { amount: 0 },
+    });
+    await f.s.payment({
+      kind: "supplier",
+      partyId: f.supplier.id,
+      invoiceId: p.id,
+      amount: 100,
+      accountId: f.account.id,
+    });
+    expect(await f.s.db.expense.count()).toBe(0);
+    expect(await f.s.partyBalance(f.s.db, "supplier", f.supplier.id)).toBe(0);
+  });
+  it("records adjustments, damage, and package conversions using actual capacity", async () => {
+    const f = await fixture(0);
+    const v = await f.s.saveMaster({
+      entity: "variant",
+      values: {
+        productId: f.product.id,
+        packageSize: "20 liter",
+        unitId: f.unit.id,
+        capacity: 20,
+        cost: 2000,
+        retail: 3000,
+        wholesale: 2500,
+        openingStock: 2,
+      },
+    });
+    await f.s.adjustment({
+      variantId: v.id,
+      quantity: -1,
+      kind: "CONVERSION",
+      targetVariantId: f.variant.id,
+      targetQuantity: 20,
+      reason: "Repack",
+    });
+    expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(20000);
+    expect((await f.s.snapshot()).variants[0].cost).toBe(10000);
+    await f.s.adjustment({
+      variantId: f.variant.id,
+      quantity: -1,
+      kind: "DAMAGE",
+      reason: "Spill",
+    });
+    expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(19000);
+    await expect(
+      f.s.adjustment({
+        variantId: v.id,
+        quantity: -1,
+        kind: "CONVERSION",
+        targetVariantId: f.variant.id,
+        targetQuantity: 19,
+        reason: "Wrong",
+      }),
+    ).rejects.toThrow("capacities");
+  });
+  it("saves recipes without consuming materials, then creates a saleable batch with immutable costs", async () => {
+    const f = await fixture();
+    const color = await f.s.saveMaster({
+      entity: "color",
+      values: { name: "Test shade", code: "S1", hex: "#335E6B" },
+    });
+    const recipe = await f.s.recipe({
+      name: "Test formula",
+      colorId: color.id,
+      outputName: "Mixed paint",
+      outputQuantity: 1,
+      unitId: f.unit.id,
+      sellingPrice: 250,
+      materials: [{ variantId: f.variant.id, kind: "BASE", quantity: 2 }],
+    });
+    expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(20000);
+    const batch = await f.s.batch({
+      recipeId: recipe.id,
+      multiplier: 1,
+      actualOutput: 1,
+      notes: "Test batch",
+    });
+    expect(batch.cost).toBe(20000);
+    expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(18000);
+    await f.s.sale({
+      mode: "Retail",
+      items: [{ variantId: batch.outputVariantId, quantity: 0.4 }],
+      payment: { amount: 100, accountId: f.account.id },
+    });
+    const updated = await f.s.db.productVariant.findUniqueOrThrow({
+      where: { id: batch.outputVariantId },
+      include: { stock: true },
+    });
+    expect(updated.stock?.quantity).toBe(600);
+    expect(JSON.parse(batch.formula).materials[0].variant.cost).toBe(10000);
+  });
+  it("rolls back a mixing batch when ingredient stock is insufficient", async () => {
+    const f = await fixture(1);
+    const color = await f.s.saveMaster({
+      entity: "color",
+      values: { name: "Shade", code: "S2", hex: "#335E6B" },
+    });
+    const recipe = await f.s.recipe({
+      name: "Formula",
+      colorId: color.id,
+      outputName: "Mixed",
+      outputQuantity: 1,
+      unitId: f.unit.id,
+      sellingPrice: 200,
+      materials: [{ variantId: f.variant.id, kind: "BASE", quantity: 2 }],
+    });
+    await expect(
+      f.s.batch({ recipeId: recipe.id, actualOutput: 1 }),
+    ).rejects.toThrow("Insufficient");
+    expect(await f.s.db.mixingBatch.count()).toBe(0);
+    expect(await f.s.db.product.count()).toBe(1);
+  });
+  it("returns discounted credit sales, restores stock, and refunds only overpaid amounts", async () => {
+    const f = await fixture();
+    const sale = await f.sale(2, 100, 20);
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    await f.s.returnInvoice({
+      type: "SALE",
+      invoiceId: sale.id,
+      reason: "Customer return",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 1 }],
+    });
+    let snap = await f.s.snapshot();
+    expect(snap.sales[0].outstanding).toBe(4000);
+    expect(snap.returns[0].refund).toBe(0);
+    await f.s.returnInvoice({
+      type: "SALE",
+      invoiceId: sale.id,
+      reason: "Remaining return",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 1 }],
+    });
+    snap = await f.s.snapshot();
+    expect(snap.sales[0].outstanding).toBe(0);
+    expect(snap.customers[0].balance).toBe(0);
+    expect(snap.accounts[0].balance).toBe(0);
+    expect(snap.variants[0].stock?.quantity).toBe(20000);
+    await expect(
+      f.s.returnInvoice({
+        type: "SALE",
+        invoiceId: sale.id,
+        reason: "Over return",
+        accountId: f.account.id,
+        items: [{ itemId: item.id, quantity: 1 }],
+      }),
+    ).rejects.toThrow("exceeds");
+  });
+  it("keeps damaged customer returns out of saleable stock", async () => {
+    const f = await fixture();
+    const sale = await f.sale();
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    await f.s.returnInvoice({
+      type: "SALE",
+      invoiceId: sale.id,
+      reason: "Damaged",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 1, damaged: true }],
+    });
+    expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(19000);
+    expect((await f.s.snapshot()).movements[0].type).toBe("DAMAGE");
+  });
+  it("returns purchases with stock deduction and supplier refund", async () => {
+    const f = await fixture(0);
+    const p = await f.s.purchase({
+      supplierId: f.supplier.id,
+      items: [{ variantId: f.variant.id, quantity: 2, price: 100 }],
+      payment: { amount: 200, accountId: f.account.id },
+    });
+    const i = await f.s.db.purchaseItem.findFirstOrThrow();
+    await f.s.returnInvoice({
+      type: "PURCHASE",
+      invoiceId: p.id,
+      reason: "Supplier return",
+      accountId: f.account.id,
+      items: [{ itemId: i.id, quantity: 1 }],
+    });
+    const s = await f.s.snapshot();
+    expect(s.variants[0].stock?.quantity).toBe(1000);
+    expect(s.accounts[0].balance).toBe(-10000);
+    expect(s.suppliers[0].balance).toBe(0);
+  });
+  it("commits exchanges atomically and rolls back failed replacements", async () => {
+    const f = await fixture(1);
+    const sale = await f.sale();
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    await expect(
+      f.s.exchange({
+        return: {
+          type: "SALE",
+          invoiceId: sale.id,
+          reason: "Exchange",
+          accountId: f.account.id,
+          items: [{ itemId: item.id, quantity: 1 }],
+        },
+        sale: {
+          mode: "Retail",
+          items: [{ variantId: f.variant.id, quantity: 2 }],
+          payment: { amount: 300, accountId: f.account.id },
+        },
+      }),
+    ).rejects.toThrow("Insufficient");
+    expect(await f.s.db.return.count()).toBe(0);
+    expect(await f.s.db.sale.count()).toBe(1);
+    expect((await f.s.snapshot()).accounts[0].balance).toBe(15000);
+  });
+  it("calculates profit from revenue and COGS, excluding credit collections", async () => {
+    const f = await fixture();
+    const sale = await f.sale(2, 0);
+    await f.s.payment({
+      kind: "customer",
+      partyId: f.customer.id,
+      invoiceId: sale.id,
+      amount: 100,
+      accountId: f.account.id,
+    });
+    await f.s.expense({
+      category: "Rent",
+      description: "Test rent",
+      amount: 20,
+      accountId: f.account.id,
+    });
+    const r = await report(f.s, {
+      name: "Net profit",
+      from: "2020-01-01",
+      to: "2099-12-31",
+    });
+    expect(r.rows.find((r) => r.Metric === "Gross profit")?.Amount).toBe(
+      "PKR 100.00",
+    );
+    expect(r.rows.find((r) => r.Metric === "Net profit")?.Amount).toBe(
+      "PKR 80.00",
+    );
+  });
+  it("supports cash transfers and records daily variance once", async () => {
+    const f = await fixture();
+    await f.sale();
+    const bank = await f.s.db.cashAccount.findFirstOrThrow({
+      where: { type: "Bank" },
+    });
+    await f.s.transfer({
+      fromId: f.account.id,
+      toId: bank.id,
+      amount: 50,
+      description: "Deposit",
+    });
+    const close = await f.s.closing({ accountId: f.account.id, counted: 99 });
+    expect(close.expected).toBe(10000);
+    expect(close.variance).toBe(-100);
+    await expect(
+      f.s.closing({ accountId: f.account.id, counted: 99 }),
+    ).rejects.toThrow();
+  });
+  it("enforces cashier permissions and redacts profit data", async () => {
+    const f = await fixture();
+    const role = await f.s.db.role.findUniqueOrThrow({
+      where: { name: "Cashier" },
+    });
+    await f.s.saveMaster({
+      entity: "user",
+      values: {
+        name: "Cashier",
+        username: "cashier",
+        password: "cashier-password",
+        roleId: role.id,
+      },
+    });
+    await f.s.login({ username: "cashier", password: "cashier-password" });
+    await expect(f.s.adjustment({})).rejects.toThrow("permission");
+    await expect(
+      f.s.sale({
+        mode: "Retail",
+        discount: 1,
+        items: [{ variantId: f.variant.id, quantity: 1 }],
+        payment: { amount: 149, accountId: f.account.id },
+      }),
+    ).rejects.toThrow("permission");
+    await expect(
+      f.s.payment({
+        kind: "supplier",
+        partyId: f.supplier.id,
+        amount: 1,
+        accountId: f.account.id,
+      }),
+    ).rejects.toThrow("permission");
+    await expect(
+      report(f.s, {
+        name: "Gross profit",
+        from: "2020-01-01",
+        to: "2099-12-31",
+      }),
+    ).rejects.toThrow("permission");
+    expect((await f.s.snapshot()).variants[0].cost).toBe(0);
+  });
+  it("allows configured overrides only to authorized staff", async () => {
+    const f = await fixture(0);
+    await f.s.db.setting.update({
+      where: { key: "allowNegativeStock" },
+      data: { value: "true" },
+    });
+    await f.sale();
+    expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(-1000);
+  });
+  it("generates every report, escaped invoices for all paper sizes, and valid Excel archives", async () => {
+    const f = await fixture();
+    await f.sale();
+    for (const name of reportNames) {
+      const r = await report(f.s, {
+        name,
+        from: "2020-01-01",
+        to: "2099-12-31",
+      });
+      expect(Array.isArray(r.rows)).toBe(true);
+    }
+    for (const format of ["A4", "58", "80"]) {
+      const html = await invoiceHtml(f.s, 1, format);
+      expect(html).toContain("Test Store");
+      expect(html).toContain("INV-");
+      expect(html).toContain("150.00");
+    }
+    const archive = unzipSync(
+      excelWorkbook([{ Name: "=DANGEROUS()", Value: "<test>&" }], "Test"),
+    );
+    expect(strFromU8(archive["xl/worksheets/sheet1.xml"])).toContain(
+      "&lt;test&gt;&amp;",
+    );
+    expect(strFromU8(archive["xl/worksheets/sheet1.xml"])).not.toContain("<f>");
+  });
+  it("verifies backups, restores records, and requires sign-in after restoration", async () => {
+    const f = await fixture();
+    await f.sale();
+    const back = await backup(f.s, path.join(f.directory, "backups"));
+    expect(back.hash).toHaveLength(64);
+    expect(await verifyBackup(back.path)).toContain("202612110001_initial");
+    await f.sale();
+    expect(await f.s.db.sale.count()).toBe(2);
+    await restore(f.s, back.path, f.file, path.join(f.directory, "backups"));
+    f.s.db = await initialize(f.file, f.migrations);
+    expect(f.s.user).toBeNull();
+    expect(await f.s.db.sale.count()).toBe(1);
+    await writeFile(path.join(f.directory, "bad.db"), "invalid");
+    await expect(
+      verifyBackup(path.join(f.directory, "bad.db")),
+    ).rejects.toThrow("not a SQLite");
+  });
+  it("revalues remaining weighted stock after a supplier return", async () => {
+    const f = await fixture(10);
+    const purchase = await f.s.purchase({
+      supplierId: f.supplier.id,
+      items: [{ variantId: f.variant.id, quantity: 10, price: 200 }],
+      payment: { amount: 0 },
+    });
+    const item = await f.s.db.purchaseItem.findFirstOrThrow();
+    await f.s.returnInvoice({
+      type: "PURCHASE",
+      invoiceId: purchase.id,
+      reason: "Return new lot",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 10 }],
+    });
+    expect((await f.s.snapshot()).variants[0].cost).toBe(10000);
+  });
+  it("recognizes supplier return cost variances after blended stock has been sold", async () => {
+    const f = await fixture(10);
+    const purchase = await f.s.purchase({
+      supplierId: f.supplier.id,
+      items: [{ variantId: f.variant.id, quantity: 10, price: 200 }],
+      payment: { amount: 0 },
+    });
+    await f.sale(15, 2250);
+    const item = await f.s.db.purchaseItem.findFirstOrThrow();
+    const returned = await f.s.returnInvoice({
+      type: "PURCHASE",
+      invoiceId: purchase.id,
+      reason: "Return remaining",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 5 }],
+    });
+    expect(returned.total).toBe(100000);
+    expect(returned.cogs).toBe(75000);
+    const r = await report(f.s, {
+      name: "Gross profit",
+      from: "2020-01-01",
+      to: "2099-12-31",
+    });
+    expect(r.rows.find((r) => r.Metric === "Gross profit")?.Amount).toBe(
+      "PKR 250.00",
+    );
+  });
+  it("brings earlier ledger and cash activity forward for a later reporting period", async () => {
+    const f = await fixture();
+    await f.sale(2, 100);
+    await f.s.db.sale.updateMany({
+      data: { createdAt: new Date("2020-01-01T12:00:00Z") },
+    });
+    await f.s.db.salePayment.updateMany({
+      data: { createdAt: new Date("2020-01-01T12:00:00Z") },
+    });
+    await f.s.db.cashTransaction.updateMany({
+      data: { createdAt: new Date("2020-01-01T12:00:00Z") },
+    });
+    const ledger = await report(f.s, {
+      name: "Customer ledgers",
+      from: "2021-01-01",
+      to: "2021-12-31",
+    });
+    expect(ledger.rows[0].Balance).toBe("PKR 200.00");
+    const cash = await report(f.s, {
+      name: "Cashbook",
+      from: "2021-01-01",
+      to: "2021-12-31",
+    });
+    expect(cash.rows[0].Balance).toBe("PKR 100.00");
+  });
+  it("recovers the previous database after an interrupted restore swap", async () => {
+    const f = await fixture();
+    await f.sale();
+    await f.s.db.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE)");
+    await f.s.db.$disconnect();
+    const { rename } = await import("node:fs/promises");
+    await rename(f.file, f.file + ".previous");
+    f.s.db = await initialize(f.file, f.migrations);
+    expect(await f.s.db.sale.count()).toBe(1);
+  });
+});

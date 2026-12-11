@@ -1,0 +1,12 @@
+node_modules/
+generated/
+dist/
+dist-electron/
+release/
+.data/
+test-results/
+*.log
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

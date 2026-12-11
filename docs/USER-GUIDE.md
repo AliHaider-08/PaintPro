@@ -1,0 +1,113 @@
+# PaintPro operator guide
+
+## Set up the store
+
+1. Launch PaintPro. Create your own administrator username and a password of at least 10 characters. Keep this password in a safe place.
+2. In Settings, enter shop identity, currency, contact details, logo and receipt footer. Changing the currency code changes display; it does not convert existing financial amounts. Set the currency before recording transactions.
+3. Add your brands and categories. Create products with unique SKUs, then add each packaging size separately.
+4. Enter purchase cost, retail and wholesale prices, minimum stock and a unique barcode for each packaging variant. An empty barcode field generates a Code 128-compatible identifier.
+5. Set actual package capacity in the unit's base measurement. A 20-liter bucket has capacity 20; a 16-liter bucket has capacity 16. Never use the word “bucket” as a capacity assumption.
+6. Create suppliers and customers. Enter opening balances once. Set a customer's credit limit before making credit sales; zero permits only fully paid sales. Add staff with the appropriate roles.
+
+## Quantities and money
+
+Quantities refer to the selected packaging variant and allow three decimal places. For a one-liter variant, 0.05 means 50 mL. For a 20-liter bucket variant, 0.05 means one liter of that bucket. Capacity is used when converting packages. Prices are per selected variant unit, in the configured currency, with two decimal places.
+
+Opening inventory is valued using the purchase cost entered on its variant. Purchases include discounts and additional charges in landed cost and update weighted average cost. Completed sales preserve their own historical costs, so later price edits do not rewrite previous gross profit.
+
+## Purchase and receive
+
+Create a supplier, then use Purchases → New purchase. Select products, quantities, costs, any discount and additional charges. Record the amount paid and its account, or leave it at zero for supplier credit.
+
+Choose **Purchase order** when the goods have not arrived. Orders do not change stock or supplier debt. Click **Receive** once the goods arrive. Orders cannot be received twice. Payments against received invoices are recorded under Supplier Payments.
+
+## Sell at the counter
+
+1. Press **F2** to open POS.
+2. Click a product or scan a barcode into the search box. USB scanners should operate as keyboard devices and send Enter after the barcode.
+3. Adjust quantities. Choose retail or wholesale pricing. A customer-specific price takes precedence over either mode.
+4. Select a customer for partial or credit sales. Walk-in sales must be fully paid.
+5. Authorized staff can enter a fixed currency discount. Select cash, bank transfer or card and the matching account. PaintPro records the payment; it does not connect to a card terminal or banking gateway.
+6. Enter the amount received or click **Pay in full**. Press **F9** or click Complete sale.
+7. Choose A4, 58 mm or 80 mm in the invoice preview. Save a PDF or print using the Windows printer dialog. Reprint through Sales History.
+
+The system rejects insufficient stock by default. Only managers and administrators can use an explicitly enabled stock override. If a transaction fails, its financial and inventory changes are rolled back together.
+
+## Collect customer debt and pay suppliers
+
+Open Customer Payments or Supplier Payments. Choose the party and the original invoice, or choose Opening balance to settle starting debt. Enter an amount no greater than the amount outstanding and select the account. Multiple payments can settle one invoice. Collections do not add sales revenue; supplier settlements do not create operating expenses.
+
+Use the Statement action on a customer or supplier to see charges, payments, returns, refunds and the running balance.
+
+## Mix manually
+
+1. Add a color with its name, unique shade code and optional visual swatch.
+2. Save a reusable formula. Identify base paint and tints, their packaging variants, material quantities, output quantity/unit and selling price per output unit.
+3. Saving a formula does not consume stock.
+4. Complete a mixing batch using the formula, a multiplier and the actual finished output quantity.
+5. PaintPro deducts ingredients atomically and creates a unique saleable output product. The batch keeps the operator, date, ingredient cost and historical formula.
+6. Sell the new batch from POS. Color Studio → Mixing batches shows the remaining quantity and formula snapshot.
+
+Version 1 performs manual mixing only. Ingredient quantities are measured by the operator.
+
+## Returns, refunds and exchanges
+
+Open the original invoice in Sales History or Purchases. Click Return items and enter only the quantities being returned, a reason and a refund account. Previously returned quantities cannot be returned again. Original prices and discounts determine the value. A return first reduces unpaid debt; only an overpayment is refunded.
+
+Mark damaged customer returns so they do not become saleable stock. Undamaged returns restore stock. Purchase returns deduct stock and reduce supplier debt or record the supplier refund.
+
+For an exchange, choose Exchange on the original sales invoice. Select returned items and replacement products. The return and replacement sale commit together. The return refund and replacement payment are separate cashbook entries; enter the actual replacement payment and use the correct account. If either part fails, neither is saved.
+
+## Inventory control
+
+Inventory shows stock, minimum levels and valuation. Open a ledger to inspect its permanent movement history. Use Stock Adjustments for opening stock, manual corrections, damage or package conversion. Use a negative quantity for removals and damage, and explain each change.
+
+For conversion, select input and output variants of the same product and dimension. The input quantity must be negative, and output positive. Their total capacities must match. Cost moves with the converted material.
+
+Completed transactions cannot be physically deleted. Correct a mistaken sale or purchase with a linked return and a new transaction. Correct inventory counts with an explanatory ledger entry.
+
+## Expenses, accounts and closing
+
+Record rent, electricity, salaries and other operating costs under Expenses. Select the account that paid them. Cashbook entries are created automatically for sales, payments, refunds, purchases and expenses. Transfer funds between accounts to record deposits or withdrawals between store accounts.
+
+At the end of a day, choose Daily closing, select an account and enter the physically counted balance. PaintPro records expected balance, counted balance and variance. A closing is allowed once per account per calendar day. A variance is a record; it does not silently alter your cashbook.
+
+## Reports
+
+Choose a report and a valid date range, then Generate report. Export to PDF or Excel. Inventory valuation, low stock and outstanding credit display current balances. Transaction reports use local calendar dates. Customer/supplier ledgers and cashbook bring earlier movements forward into the opening balance for the requested period.
+
+Gross profit is net sales after returns less historical cost of goods sold. Net profit also subtracts operating expenses and damaged stock losses. Credit collections and supplier settlements are cash movements, not fresh revenue or expenses.
+
+## Backup and recovery
+
+PaintPro makes a verified daily backup while running. Use Settings → Backup & restore for a manual backup, external/USB copy, backup directory and history. Managed retention applies to the automatic/manual files generated in that folder; separately chosen USB files and pre-restore safety backups are retained.
+
+Keep an external copy and periodically practice restoring into a separate test installation. To restore, choose a backup with the same database migration version and confirm the native warning dialog. A safety backup is created first. You are signed out after restoration.
+
+Do not remove a USB drive during a backup. Do not manually replace or copy the active database while PaintPro is open. If the database cannot open or pass integrity checks, retain the files and application log for technical support.
+
+## Roles and audit
+
+- **Admin:** configuration, users and all operations.
+- **Manager:** catalog, inventory, purchasing, sales, discounts, mixing, accounts, reports, returns and backups.
+- **Cashier:** sales, customers and customer collections. Financial settings, supplier settlements, stock changes, discounts and profit views are restricted.
+
+Passwords use salted scrypt hashes. Use a separate Windows account and operating-system disk protection when the computer contains sensitive records. Sign out from the sidebar when you leave the counter. Admins can review the latest operations under Settings → Audit log; older audit records remain in the database.
+
+## Staff training and acceptance checklist
+
+Practice on a separate test data directory before entering live records:
+
+- Create two brands, several products and different package capacities.
+- Enter opening stock and receive a purchase, then inspect the ledger.
+- Scan a printed barcode and complete retail and wholesale sales.
+- Record a partial sale and two collections; reconcile the statement.
+- Create a formula without changing stock, complete a batch and sell part of it.
+- Return an item, process an exchange and inspect both stock and cashbook.
+- Record an expense, transfer funds, close cash and review profit reports.
+- Print actual A4 and thermal invoices on the store's configured devices.
+- Save and restore a backup in a test installation, then restart offline.
+
+Verify balances with the store owner or accountant before starting live use. Keep training records separate from business records.
+
+Product developed by **Devzone System**.
