@@ -7,7 +7,7 @@ await build({
   outExtension: { ".js": ".cjs" },
   bundle: true,
   platform: "node",
-  external: ["electron", "../generated/prisma", "bwip-js"],
+  external: ["electron", "../generated/prisma"],
 });
 const server = await createServer();
 await server.listen();

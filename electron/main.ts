@@ -1,14 +1,13 @@
-import { app, BrowserWindow, ipcMain, dialog } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import { initialize } from "./database";
-import { StoreService } from "./service";
+import { StoreService, billingSchema } from "./service";
 import { backup, restore } from "./backups";
-import { invoiceHtml, reportHtml } from "./printing";
+import { invoiceHtml, reportHtml, documentHtml } from "./printing";
 import { report } from "./reports";
 import { z } from "zod";
 import { excelWorkbook } from "./excel";
-import bwipjs from "bwip-js";
 
 const testDir = process.env.PAINTPRO_DATA_DIR;
 if (testDir) app.setPath("userData", path.resolve(testDir));
@@ -46,14 +45,25 @@ function secureWindow(options: Electron.BrowserWindowConstructorOptions = {}) {
   win.webContents.on("will-navigate", (event) => event.preventDefault());
   return win;
 }
+async function checkPrinter(window: BrowserWindow, name: string) {
+  if (!name) return;
+  const devices = await window.webContents.getPrintersAsync();
+  if (!devices.some((device) => device.name === name)) {
+    throw new Error(
+      "The saved printer is unavailable. Check Settings → Billing & printing or save the invoice as a PDF.",
+    );
+  }
+}
 async function outputHtml(
+  window: BrowserWindow,
   html: string,
   format: string,
   operation: string,
   filename: string,
+  options = billingSchema.parse({}),
 ) {
-  const thermal = format !== "A4";
-  const paperWidth = thermal ? Number(format) : 210;
+  const thermal = format === "58" || format === "80";
+  const paperWidth = thermal ? Number(format) : format === "A5" ? 148 : 210;
   const printWindow = secureWindow({
     show: false,
     width: Math.ceil((paperWidth / 25.4) * 96),
@@ -69,7 +79,7 @@ async function outputHtml(
         `body{width:${(paperWidth / 25.4) * 96}px}`,
       );
     const contentHeight = await printWindow.webContents.executeJavaScript(
-      "Math.ceil(document.body.getBoundingClientRect().height)",
+      "document.fonts.ready.then(() => Math.ceil(document.body.getBoundingClientRect().height))",
     );
     const heightInches = Math.max(3, contentHeight / 96 + 0.15);
     if (operation === "pdf") {
@@ -79,8 +89,8 @@ async function outputHtml(
       });
       if (out.canceled || !out.filePath) return { cancelled: true };
       const buffer = await printWindow.webContents.printToPDF(
-        format === "A4"
-          ? { pageSize: "A4", printBackground: true }
+        format === "A4" || format === "A5"
+          ? { pageSize: format, printBackground: true }
           : {
               pageSize: {
                 width: paperWidth / 25.4,
@@ -96,10 +106,12 @@ async function outputHtml(
     await new Promise<void>((resolve, reject) =>
       printWindow.webContents.print(
         {
-          silent: false,
+          silent: Boolean(options.printerName),
+          deviceName: options.printerName,
+          copies: options.printCopies,
           printBackground: true,
-          ...(format === "A4"
-            ? { pageSize: "A4" as const }
+          ...(format === "A4" || format === "A5"
+            ? { pageSize: format }
             : {
                 pageSize: {
                   width: paperWidth * 1000,
@@ -117,13 +129,28 @@ async function outputHtml(
     printWindow.destroy();
   }
 }
-async function dispatch(action: string, payload: unknown) {
+async function dispatch(
+  window: BrowserWindow,
+  service: StoreService,
+  action: string,
+  payload: unknown,
+) {
+  if (action === "openCashier") {
+    service.need("users");
+    const win =
+      cashierWindow() ??
+      (await createStoreWindow(new StoreService(service.db), true));
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    return true;
+  }
   if (action === "report") return report(service, payload);
   if (action === "invoice") {
     const p = z
       .object({
         id: z.number().int().positive(),
-        format: z.enum(["A4", "58", "80"]).default("A4"),
+        format: z.enum(["A4", "A5", "58", "80"]).default("A5"),
       })
       .parse(payload);
     return invoiceHtml(service, p.id, p.format);
@@ -132,15 +159,21 @@ async function dispatch(action: string, payload: unknown) {
     const p = z
       .object({
         id: z.number().int().positive(),
-        format: z.enum(["A4", "58", "80"]),
+        format: z.enum(["A4", "A5", "58", "80"]),
         operation: z.enum(["print", "pdf"]),
       })
       .parse(payload);
+    const html = await invoiceHtml(service, p.id, p.format);
+    const options = billingSchema.parse(await service.settings());
+    if (p.operation === "print")
+      await checkPrinter(window, options.printerName);
     return outputHtml(
-      await invoiceHtml(service, p.id, p.format),
+      window,
+      html,
       p.format,
       p.operation,
       `Invoice-${p.id}`,
+      options,
     );
   }
   if (action === "export") {
@@ -151,6 +184,7 @@ async function dispatch(action: string, payload: unknown) {
     const data = await report(service, p.report);
     if (p.format === "pdf")
       return outputHtml(
+        window,
         reportHtml(data, await service.settings()),
         "A4",
         "pdf",
@@ -167,17 +201,36 @@ async function dispatch(action: string, payload: unknown) {
     );
     return { path: out.filePath };
   }
-  if (action === "barcode") {
-    service.need("catalog");
-    const p = z.object({ code: z.string().min(1).max(100) }).parse(payload);
-    const image = await bwipjs.toBuffer({
-      bcid: "code128",
-      text: p.code,
-      scale: 3,
-      height: 12,
-      includetext: true,
+  if (action === "printers") {
+    service.need("settings");
+    return (await window.webContents.getPrintersAsync()).map((p) => ({
+      name: p.name,
+      label: p.displayName || p.name,
+    }));
+  }
+  if (action === "printerSetup") {
+    service.need("settings");
+    await shell.openExternal("ms-settings:printers");
+    return true;
+  }
+  if (action === "billing" || action === "testPrint") {
+    service.need("settings");
+    const options = billingSchema.parse(payload);
+    await checkPrinter(window, options.printerName);
+    if (action === "billing") return service.saveBilling(options);
+    const html = documentHtml(
+      "Test print",
+      await service.settings(),
+      "<p>Printer setup · " +
+        options.paperSize +
+        (options.paperSize.startsWith("A") ? "" : " mm") +
+        "</p><p>0123456789</p><p>Sample total: 123.45</p>",
+      options.paperSize,
+    );
+    return outputHtml(window, html, options.paperSize, "print", "Test", {
+      ...options,
+      printCopies: 1,
     });
-    return "data:image/png;base64," + image.toString("base64");
   }
   if (action === "backupDirectory") {
     service.need("settings");
@@ -215,6 +268,8 @@ async function dispatch(action: string, payload: unknown) {
   }
   if (action === "restore") {
     service.need("settings");
+    if (cashierWindow())
+      throw new Error("Close the cashier window before restoring a backup.");
     const result = await dialog.showOpenDialog(window, {
       filters: [{ name: "PaintPro backup", extensions: ["db"] }],
       properties: ["openFile"],
@@ -230,37 +285,86 @@ async function dispatch(action: string, payload: unknown) {
         "A safety backup will be created first. You will need to sign in again.",
     });
     if (confirm.response !== 1) return { cancelled: true };
-    await restore(service, result.filePaths[0], activeFile, defaultBackups);
-    service.db = await initialize(activeFile, migrations);
+    await restore(
+      service,
+      result.filePaths[0],
+      activeFile,
+      defaultBackups,
+      migrations,
+    );
     return { restored: true };
   }
   return service.execute(action, payload);
 }
+// Each window owns its authentication state. All requests share the store queue.
+const sessions = new Map<
+  Electron.WebContents,
+  { win: BrowserWindow; store: StoreService; cashierOnly: boolean }
+>();
+const cashierWindow = () =>
+  [...sessions.values()].find((s) => s.cashierOnly)?.win;
+async function createStoreWindow(store: StoreService, cashierOnly: boolean) {
+  const win = secureWindow({
+    width: 1480,
+    height: 960,
+    minWidth: 1080,
+    minHeight: 720,
+    backgroundColor: "#F5F8F8",
+    title: cashierOnly ? "PaintPro · Cashier" : "PaintPro",
+    autoHideMenuBar: true,
+    icon: path.join(app.getAppPath(), "assets", "icon.ico"),
+    webPreferences: { preload: path.join(__dirname, "preload.cjs") },
+  });
+
+  const contents = win.webContents;
+  sessions.set(contents, { win, store, cashierOnly });
+  win.on("closed", () => {
+    sessions.delete(contents);
+  });
+  try {
+    if (process.env.PAINTPRO_DEV_URL)
+      await win.loadURL(process.env.PAINTPRO_DEV_URL);
+    else await win.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
+    return win;
+  } catch (error) {
+    if (!win.isDestroyed()) win.destroy();
+    throw error;
+  }
+}
 app.on("second-instance", () => {
-  window?.show();
-  window?.focus();
+  const existing = window && !window.isDestroyed() ? window : cashierWindow();
+  existing?.show();
+  existing?.focus();
 });
+const writes = new Set([
+  "saveMaster",
+  "sale",
+  "purchase",
+  "receive",
+  "loan",
+  "payment",
+  "adjustment",
+  "recipe",
+  "batch",
+  "return",
+  "exchange",
+  "expense",
+  "reverse",
+  "transfer",
+  "closing",
+  "settings",
+  "billing",
+  "backup",
+  "backupDirectory",
+]);
 app
   .whenReady()
   .then(async () => {
     if (!locked) return;
     service = new StoreService(await initialize(activeFile, migrations));
-    window = secureWindow({
-      width: 1480,
-      height: 960,
-      minWidth: 1080,
-      minHeight: 720,
-      backgroundColor: "#F5F8F8",
-      title: "PaintPro",
-      autoHideMenuBar: true,
-      icon: path.join(app.getAppPath(), "assets", "icon.ico"),
-      webPreferences: { preload: path.join(__dirname, "preload.cjs") },
-    });
     ipcMain.handle("paintpro:call", (event, action, payload) => {
-      if (
-        event.sender !== window.webContents ||
-        event.senderFrame !== window.webContents.mainFrame
-      )
+      const session = sessions.get(event.sender);
+      if (!session || event.senderFrame !== event.sender.mainFrame)
         return { ok: false, error: "Untrusted request" };
       const task = queue.then(async () => {
         try {
@@ -269,7 +373,30 @@ app
             Buffer.byteLength(JSON.stringify(payload ?? {})) > 8_000_000
           )
             throw new Error("Invalid request");
-          return { ok: true, data: await dispatch(action, payload) };
+          if (session.win.isDestroyed()) throw new Error("Session closed");
+          const data =
+            session.cashierOnly && action === "login"
+              ? await session.store.login(payload, true)
+              : await dispatch(session.win, session.store, action, payload);
+          if (writes.has(action) && !(data as any)?.cancelled) {
+            for (const [contents, other] of sessions) {
+              if (
+                other === session ||
+                !other.store.user ||
+                contents.isDestroyed()
+              )
+                continue;
+              if (
+                action === "saveMaster" &&
+                payload?.entity === "user" &&
+                Number(payload.values?.id) === other.store.user.id
+              ) {
+                other.store.user = null;
+              }
+              contents.send("paintpro:changed");
+            }
+          }
+          return { ok: true, data };
         } catch (error: any) {
           log(error);
           return {
@@ -288,10 +415,7 @@ app
       queue = task;
       return task;
     });
-    if (process.env.PAINTPRO_DEV_URL)
-      await window.loadURL(process.env.PAINTPRO_DEV_URL);
-    else
-      await window.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
+    window = await createStoreWindow(service, false);
     const autoBackup = () => {
       queue = queue.then(async () => {
         try {

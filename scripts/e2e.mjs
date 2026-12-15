@@ -13,7 +13,10 @@ try {
   app = await electron.launch({
     ...(packaged
       ? {
-          executablePath: path.resolve("release/win-unpacked/PaintPro.exe"),
+          executablePath: path.resolve(
+            process.env.PAINTPRO_TEST_EXE ||
+              "release/win-unpacked/PaintPro.exe",
+          ),
           args: [],
         }
       : { args: ["."] }),
@@ -36,7 +39,7 @@ try {
     await page.getByRole("heading", { level: 1 }).waitFor();
   };
   await page.locator("input[name=name]").fill("QA Administrator");
-  await page.locator("input[name=shopName]").fill("QA Paint Store");
+  await page.locator("input[name=shopName]").fill("Adnan Paint Store");
   await page.locator("input[name=username]").fill("qaadmin");
   await page.locator("input[name=password]").fill("qa-password-123");
   await page.getByRole("button", { name: "Create store" }).click();
@@ -50,21 +53,37 @@ try {
     await dialog.getByRole("button", { name: "Save changes" }).click();
     await dialog.waitFor({ state: "hidden" });
   }
-  await addMaster("Brands", "Add brand", { Name: "QA Brand" });
-  await addMaster("Categories", "Add category", { Name: "Emulsion" });
+
+  await goto("Point of Sale");
+  await page.locator(".pos-empty").waitFor();
+  await page.screenshot({ path: path.join(directory, "pos-empty.png") });
+  await page.getByRole("button", { name: "Browse Products" }).click();
+  await page.getByRole("heading", { level: 1, name: "Products" }).waitFor();
+  await addMaster("Categories", "Add category", { Name: "QA Specialty Paint" });
   await goto("Products");
   await page.getByRole("button", { name: "Add product", exact: true }).click();
   let modal = page.getByRole("dialog");
   await modal.getByLabel("Name", { exact: true }).fill("QA Interior Paint");
-  await modal.getByLabel("SKU", { exact: true }).fill("QA-PAINT");
-  await modal
-    .getByLabel("Brand", { exact: true })
-    .selectOption({ label: "QA Brand" });
+  await modal.getByLabel("Brand", { exact: true }).fill("QA Brand");
   await modal
     .getByLabel("Category", { exact: true })
-    .selectOption({ label: "Emulsion" });
+    .selectOption({ label: "Interior Emulsion" });
   await modal.getByRole("button", { name: "Save changes" }).click();
   await modal.waitFor({ state: "hidden" });
+  const filter = page.getByLabel("Filter by category");
+  await filter.selectOption({ label: "QA Specialty Paint" });
+  assert.equal(
+    await page
+      .getByRole("row")
+      .filter({ hasText: "QA Interior Paint" })
+      .count(),
+    0,
+  );
+  await filter.selectOption({ label: "Interior Emulsion" });
+  await page
+    .getByRole("row")
+    .filter({ hasText: "QA Interior Paint" })
+    .waitFor();
   await page.getByRole("button", { name: /Packaging variants/ }).click();
   await page
     .getByRole("button", { name: "Add packaging", exact: true })
@@ -81,7 +100,6 @@ try {
     "Minimum stock": 5,
   }))
     await modal.getByLabel(label, { exact: false }).fill(String(value));
-  await modal.getByLabel("Barcode", { exact: false }).fill("QA-SCAN-001");
   await modal.getByRole("button", { name: "Save changes" }).click();
   await modal.waitFor({ state: "hidden" });
   await addMaster("Customers", "Add customer", {
@@ -91,14 +109,18 @@ try {
   await addMaster("Suppliers", "Add supplier", { Name: "QA Supplier" });
   let state = await bridge("snapshot");
   const v = state.variants[0],
-    supplier = state.suppliers[0],
-    customer = state.customers[0],
-    account = state.accounts[0];
-  await bridge("purchase", {
-    supplierId: supplier.id,
-    items: [{ variantId: v.id, quantity: 10, price: 90 }],
-    payment: { amount: 500, accountId: account.id },
-  });
+    customer = state.customers[0];
+  await goto("Purchases");
+  await page.getByRole("button", { name: "New purchase" }).click();
+  modal = page.getByRole("dialog");
+  await modal.getByPlaceholder("Type a product name…").fill("interior");
+  await modal.getByRole("option", { name: /QA Interior Paint/ }).click();
+  await modal.getByLabel("Quantity", { exact: true }).fill("10");
+  await modal.getByLabel("Unit cost", { exact: true }).fill("90");
+  await modal.getByLabel("Amount paid", { exact: true }).fill("500");
+  await modal.getByRole("button", { name: "Receive purchase" }).click();
+  await modal.waitFor({ state: "hidden" });
+  assert.equal((await bridge("snapshot")).variants[0].stock.quantity, 40000);
   const color = await bridge("saveMaster", {
     entity: "color",
     values: { name: "Soft Teal", code: "QA-T01", hex: "#44A1A4" },
@@ -118,44 +140,82 @@ try {
     notes: "QA batch",
   });
   await goto("Point of Sale");
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await page.screenshot({ path: path.join(directory, "pos-products.png") });
+  await page.locator(".pos-filter summary").click();
   await page
-    .getByPlaceholder("Scan barcode or search products…")
-    .fill("QA-SCAN-001");
+    .getByRole("button", { name: "Interior Emulsion", exact: true })
+    .click();
   await page
-    .getByPlaceholder("Scan barcode or search products…")
+    .locator(".product-card")
+    .filter({ hasText: "QA Interior Paint" })
+    .waitFor();
+  await page
+    .getByPlaceholder("Search by product name or brand…")
+    .fill("interior paint");
+  await page
+    .getByPlaceholder("Search by product name or brand…")
     .press("Enter");
   await page
     .locator(".cart")
     .getByLabel("Customer", { exact: true })
     .selectOption(String(customer.id));
+  await page.getByLabel("Discount type").selectOption("amount");
+  await page.getByLabel("Discount", { exact: true }).fill("10");
   await page
-    .locator(".cart")
+    .locator(".cart-totals")
+    .getByText(/140.00/)
+    .waitFor();
+  await page.getByLabel("Discount type").selectOption("percent");
+  await page.getByLabel("Discount", { exact: true }).fill("10");
+  await page.screenshot({ path: path.join(directory, "pos-cart.png") });
+  await page.getByRole("button", { name: "Process Sale" }).click();
+  await page
+    .locator(".pos-payment .grand-total")
+    .getByText(/135.00/)
+    .waitFor();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByLabel("Discount", { exact: true }).fill("0");
+  await page.getByRole("button", { name: "Process Sale" }).click();
+  await page
+    .locator(".pos-payment")
     .getByLabel("Amount paid", { exact: false })
     .fill("50");
   await page.getByRole("button", { name: /Complete sale/ }).click();
   await page.getByRole("dialog", { name: "Invoice preview" }).waitFor();
+  assert.equal(await page.getByLabel("Invoice paper size").inputValue(), "A5");
+  await page
+    .frameLocator('iframe[title="Invoice"]')
+    .getByText(/Partial payment/)
+    .waitFor();
+  const bill = page.frameLocator('iframe[title="Invoice"]');
+  await bill.getByText("Shuja Adda, Swabi").waitFor();
+  await bill.getByText("Adnan Paint Store", { exact: true }).waitFor();
+  await bill.locator(".watermark").waitFor();
   await page.screenshot({ path: path.join(directory, "invoice.png") });
   await page.getByRole("button", { name: "Close dialog" }).click();
   state = await bridge("snapshot");
   assert.equal(state.sales.length, 1);
   assert.equal(state.sales[0].outstanding, 10000);
   assert.equal(state.variants[0].stock.quantity, 37000);
-  await goto("Customer Payments");
-  await page
-    .getByRole("button", { name: "Record collection", exact: true })
-    .click();
-  modal = page.getByRole("dialog");
-  await modal
-    .getByLabel("Customer", { exact: true })
-    .selectOption(String(customer.id));
-  await modal
-    .getByLabel("Apply payment against", { exact: true })
-    .selectOption(String(state.sales[0].id));
-  await modal.getByLabel("Payment amount", { exact: true }).fill("100");
-  await modal
-    .getByRole("button", { name: "Record payment", exact: true })
-    .click();
-  await modal.waitFor({ state: "hidden" });
+  for (const name of [
+    "Color Studio",
+    "Customer Payments",
+    "Supplier Payments",
+    "Accounts",
+    "Expenses",
+    "Staff Management",
+    "Brands",
+  ]) {
+    assert.equal(
+      await page
+        .locator(".sidebar nav")
+        .getByRole("button", { name, exact: true })
+        .count(),
+      0,
+      name,
+    );
+  }
   await goto("Dashboard");
   await page.locator(".toast").waitFor({ state: "hidden" });
   await page.screenshot({
@@ -167,26 +227,17 @@ try {
     path: path.join(directory, "pos.png"),
     fullPage: true,
   });
-  await goto("Color Studio");
-  await page.screenshot({
-    path: path.join(directory, "color-studio.png"),
-    fullPage: true,
-  });
   const pages = [
     "Sales History",
     "Products",
-    "Brands",
+    "Udhaar & Loans",
     "Categories",
     "Inventory",
     "Stock Adjustments",
     "Purchases",
     "Suppliers",
     "Customers",
-    "Supplier Payments",
-    "Expenses",
-    "Accounts",
     "Reports",
-    "Staff Management",
     "Settings",
   ];
   for (const name of pages) {
@@ -207,7 +258,7 @@ try {
     format: "pdf",
     report: { name: "Net profit", from: "2020-01-01", to: "2099-12-31" },
   });
-  for (const format of ["A4", "58", "80"]) {
+  for (const format of ["A4", "58", "80", "A5"]) {
     await bridge("print", { id: 1, format, operation: "pdf" });
     await fs.rename(
       path.join(directory, "Invoice-1.pdf"),
@@ -217,9 +268,13 @@ try {
       await fs.readFile(path.join(directory, `invoice-${format}.pdf`))
     ).toString("latin1");
     const media = pdf.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/);
+    if (format === "A5")
+      assert(Math.abs(Number(media?.[2]) - (210 / 25.4) * 72) < 2);
     assert(media, `PDF page dimensions: ${format}`);
     const expectedWidth =
-      ((format === "A4" ? 210 : Number(format)) / 25.4) * 72;
+      ((format === "A4" ? 210 : format === "A5" ? 148 : Number(format)) /
+        25.4) *
+      72;
     assert(
       Math.abs(Number(media[1]) - expectedWidth) < 2,
       `PDF width ${format}: ${media[1]}`,
@@ -245,31 +300,193 @@ try {
       };
     });
   });
-  for (const format of ["A4", "58", "80"])
+  for (const format of ["A4", "58", "80", "A5"])
     await bridge("print", { id: 1, format, operation: "print" });
   const jobs = await app.evaluate(() => globalThis.paintproPrintJobs);
-  assert.equal(jobs.length, 3);
+  assert.equal(jobs.length, 4);
+  assert.equal(jobs[3].pageSize, "A5");
   assert.equal(jobs[1].pageSize.width, 58000);
   assert.equal(jobs[2].pageSize.width, 80000);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.getPrintersAsync =
+      async () => [{ name: "QA-Thermal", displayName: "QA Receipt Printer" }];
+  });
+  await goto("Settings");
+  await page.getByRole("button", { name: "Billing & printing" }).click();
+  await page.getByLabel("Invoice printer").selectOption("QA-Thermal");
+  await page.getByLabel("Default paper size").selectOption("80");
+  await page.getByLabel("Copies per invoice").selectOption("2");
+  await page.getByLabel("Print automatically after each sale").check();
+  await page.getByRole("button", { name: "Save billing settings" }).click();
+  await page.getByText("Billing settings saved", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Print test page" }).click();
+  await page.getByText("Test page sent", { exact: true }).waitFor();
+  await bridge("print", { id: 1, format: "80", operation: "print" });
+  const configured = await app.evaluate(() =>
+    globalThis.paintproPrintJobs.slice(-2),
+  );
+  assert.equal(configured[0].copies, 1);
+  assert.equal(configured[1].copies, 2);
+  assert.equal(configured[1].deviceName, "QA-Thermal");
+  assert.equal(configured[1].silent, true);
+  await page.getByRole("button", { name: "Cashiers", exact: true }).click();
+  await page.getByRole("button", { name: "Add cashier" }).click();
+  const cashierForm = page.getByRole("dialog");
+  await cashierForm.getByLabel("Name", { exact: true }).fill("QA Cashier");
+  await cashierForm.getByLabel("Username", { exact: true }).fill("counter");
+  await cashierForm
+    .getByLabel("Password", { exact: true })
+    .fill("qa-cashier-123");
+  await cashierForm.getByRole("button", { name: "Save changes" }).click();
+  await cashierForm.waitFor({ state: "hidden" });
+  const beforeStock = (await bridge("snapshot")).variants[0].stock.quantity;
+  const admin = page;
+  const pending = app.waitForEvent("window");
+  await admin.getByRole("button", { name: "Open Cashier POS" }).click();
+  page = await pending;
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await app.evaluate(({ BrowserWindow }) => {
+    for (const win of BrowserWindow.getAllWindows())
+      win.webContents.getPrintersAsync = async () => [
+        { name: "QA-Thermal", displayName: "QA Receipt Printer" },
+      ];
+  });
+  await gotoAdminDashboard();
+  async function gotoAdminDashboard() {
+    await admin
+      .locator(".sidebar nav")
+      .getByRole("button", { name: "Dashboard", exact: true })
+      .click();
+    await admin.locator(".dashboard-metric").first().waitFor();
+  }
+  const salesBefore = await admin
+    .locator(".dashboard-metric strong")
+    .first()
+    .innerText();
+  const stockBefore = await admin
+    .locator(".dashboard-metric strong")
+    .nth(2)
+    .innerText();
+  await page.locator(".signin").waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await page.screenshot({ path: path.join(directory, "signin.png") });
+  await page.getByRole("button", { name: "Forgot Password?" }).click();
+  await page.getByRole("button", { name: "Back to sign in" }).click();
+  await page.getByRole("button", { name: "Show password" }).click();
+  assert.equal(
+    await page.locator("input[name=password]").getAttribute("type"),
+    "text",
+  );
+  await page.getByRole("button", { name: "Hide password" }).click();
+  await page.getByLabel("Remember me").check();
+  await page.locator("input[name=username]").fill("counter");
+  await page.locator("input[name=password]").fill("qa-cashier-123");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator(".pos-shell .pos-layout").waitFor();
+  assert.deepEqual(
+    await page.locator(".sidebar nav button").allTextContents(),
+    ["POS"],
+  );
+  await page
+    .locator(".sidebar")
+    .getByRole("button", { name: "POS", exact: true })
+    .click();
+  await page.locator(".global-search input").fill("QA");
+  assert.equal(await page.locator(".pos-search input").inputValue(), "QA");
+  await page.locator(".global-search input").clear();
+  await page.locator(".pos-banner").waitFor();
+  assert.equal(await page.locator("#discount").count(), 0);
+  const adminCall = (action, payload = {}) =>
+    admin.evaluate(
+      ({ action, payload }) => window.paintpro.call(action, payload),
+      { action, payload },
+    );
+  await adminCall("saveMaster", {
+    entity: "product",
+    values: {
+      id: v.productId,
+      name: "Updated Interior Paint",
+      categoryId: v.product.categoryId,
+    },
+  });
+  await page
+    .locator(".product-card")
+    .getByText("Updated Interior Paint")
+    .waitFor();
+  await adminCall("saveMaster", {
+    entity: "customer",
+    values: { name: "Linked customer" },
+  });
+  await page
+    .locator(".cart option")
+    .filter({ hasText: "Linked customer" })
+    .waitFor({ state: "attached" });
+  await assert.rejects(bridge("openCashier"));
+  const cashier = await bridge("snapshot");
+  assert.deepEqual(cashier.user.permissions, ["sale"]);
+  assert.equal(cashier.sales.length, 0);
+  await assert.rejects(bridge("invoice", { id: 1, format: "80" }));
   await page.context().setOffline(true);
-  await goto("Point of Sale");
+  await page.screenshot({
+    path: path.join(directory, "cashier.png"),
+    fullPage: true,
+  });
   await page
-    .getByPlaceholder("Scan barcode or search products…")
-    .fill("QA-SCAN-001");
+    .getByPlaceholder("Search by product name or brand…")
+    .fill("interior paint");
   await page
-    .getByPlaceholder("Scan barcode or search products…")
+    .getByPlaceholder("Search by product name or brand…")
     .press("Enter");
+  await page.getByRole("button", { name: "Process Sale" }).click();
+  await page.getByRole("button", { name: "Udhaar / Partial" }).click();
+  assert.equal(
+    await page.getByRole("button", { name: /Complete sale/ }).isDisabled(),
+    true,
+  );
   await page.getByRole("button", { name: "Pay in full", exact: true }).click();
+  const jobCount = await app.evaluate(
+    () => globalThis.paintproPrintJobs.length,
+  );
   await page.getByRole("button", { name: /Complete sale/ }).click();
   await page.getByRole("dialog", { name: "Invoice preview" }).waitFor();
-  assert.equal((await bridge("snapshot")).sales.length, 2);
+  await page
+    .getByText("Sale saved and sent to printer", { exact: true })
+    .waitFor();
+  assert.equal(
+    await app.evaluate(() => globalThis.paintproPrintJobs.length),
+    jobCount + 1,
+  );
+  await page.getByRole("button", { name: "Print", exact: true }).click();
+  await page.getByText("Invoice sent to printer", { exact: true }).waitFor();
+  assert.equal(
+    (await bridge("snapshot")).variants[0].stock.quantity,
+    beforeStock - 1000,
+  );
+  await admin.waitForFunction(
+    ({ salesBefore, stockBefore }) => {
+      const values = document.querySelectorAll(".dashboard-metric strong");
+      return (
+        values[0].innerText !== salesBefore &&
+        values[2].innerText !== stockBefore
+      );
+    },
+    { salesBefore, stockBefore },
+    { timeout: 5000 },
+  );
+  assert.equal((await adminCall("snapshot")).user.role, "Admin");
+  assert.equal((await adminCall("snapshot")).sales[0].userId, cashier.user.id);
+  assert.equal(await page.getByLabel("Invoice paper size").inputValue(), "80");
   assert.deepEqual(errors, []);
   await app.close();
   app = null;
   app = await electron.launch({
     ...(packaged
       ? {
-          executablePath: path.resolve("release/win-unpacked/PaintPro.exe"),
+          executablePath: path.resolve(
+            process.env.PAINTPRO_TEST_EXE ||
+              "release/win-unpacked/PaintPro.exe",
+          ),
           args: [],
         }
       : { args: ["."] }),
@@ -277,11 +494,121 @@ try {
     cwd: packaged ? directory : process.cwd(),
   });
   page = await app.firstWindow();
+  assert.equal(
+    await page.locator("input[name=username]").inputValue(),
+    "counter",
+  );
+  assert.equal(await page.locator("input[name=password]").inputValue(), "");
+  await page.getByLabel("Remember me").uncheck();
   await page.locator("input[name=username]").fill("qaadmin");
   await page.locator("input[name=password]").fill("qa-password-123");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.locator(".sidebar").waitFor();
   assert.equal((await bridge("snapshot")).sales.length, 2);
+  assert.equal((await bridge("snapshot")).sales[0].userId, cashier.user.id);
+  await goto("Sales History");
+  await page.getByRole("cell", { name: "QA Cashier", exact: true }).waitFor();
+  await page.screenshot({ path: path.join(directory, "sales-history.png") });
+  const saleRows = page.locator(".history-list tbody tr");
+  assert.equal(await saleRows.count(), 2);
+  await page.getByLabel("Payment status").selectOption("Partial");
+  assert.equal(await saleRows.count(), 1);
+  await page.getByLabel("Search sales").fill("QA Cashier");
+  await page.getByText("No matching invoices").waitFor();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await page.getByLabel("Invoice period").selectOption("today");
+  await page.getByLabel("Search sales").fill("QA Cashier");
+  assert.equal(await saleRows.count(), 1);
+  await saleRows.getByRole("button", { name: "View", exact: true }).click();
+  await page.getByRole("button", { name: "Return items" }).waitFor();
+  await page.getByRole("button", { name: "Invoice & print" }).click();
+  await page.getByRole("dialog", { name: "Invoice preview" }).waitFor();
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  assert.equal((await bridge("snapshot")).settings.printerName, "QA-Thermal");
+  await goto("Products");
+  await page.locator(".catalog-page").waitFor();
+  await page.screenshot({ path: path.join(directory, "products.png") });
+  await page.getByLabel("Filter by brand").selectOption({ label: "QA Brand" });
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await page.getByLabel("Filter by status").selectOption("archived");
+  await page.getByText("No matching records").waitFor();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  const productRow = page
+    .getByRole("row")
+    .filter({ hasText: "Updated Interior Paint" });
+  await productRow.getByRole("button", { name: "Edit", exact: true }).click();
+  assert.equal(
+    await page
+      .getByRole("dialog")
+      .getByLabel("Name", { exact: true })
+      .inputValue(),
+    "Updated Interior Paint",
+  );
+  await page.keyboard.press("Escape");
+  await productRow.locator(".package-link").click();
+  await page.locator(".catalog-chip").waitFor();
+  assert.equal(await page.locator(".catalog-page tbody tr").count(), 1);
+  await page.getByLabel("Search catalog").fill("1 L tin");
+  await page.getByText("1 L tin · L", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await page.screenshot({ path: path.join(directory, "packaging.png") });
+  await productRow.getByRole("button", { name: "Edit", exact: true }).click();
+  assert.equal(
+    await page
+      .getByRole("dialog")
+      .getByLabel("Retail price", { exact: false })
+      .inputValue(),
+    "150",
+  );
+  await page.keyboard.press("Escape");
+  const stockNow = async () =>
+    (await bridge("snapshot")).variants.find((pack) => pack.id === v.id).stock
+      .quantity;
+  const startingStock = await stockNow();
+  await goto("Purchases");
+  await page.getByRole("button", { name: "New purchase" }).click();
+  modal = page.getByRole("dialog");
+  await modal.getByLabel("Purchase status").selectOption("ORDERED");
+  await modal.getByPlaceholder("Type a product name…").fill("interior");
+  await modal.getByRole("option", { name: /Updated Interior Paint/ }).click();
+  await modal.getByLabel("Quantity", { exact: true }).fill("3");
+  await modal.getByLabel("Unit cost", { exact: true }).fill("90");
+  await modal.getByRole("button", { name: "Save purchase order" }).click();
+  await modal.waitFor({ state: "hidden" });
+  assert.equal(await stockNow(), startingStock);
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await page.screenshot({ path: path.join(directory, "purchases.png") });
+  await page.getByRole("button", { name: "Pending", exact: true }).click();
+  await page.getByLabel("Search purchases").fill("Updated Interior");
+  await page.getByRole("button", { name: "Receive", exact: true }).click();
+  await page.getByText("Order received into stock", { exact: true }).waitFor();
+  assert.equal(await stockNow(), startingStock + 3000);
+  await goto("Stock Adjustments");
+  await page.getByRole("button", { name: "Record damage" }).click();
+  await modal
+    .getByLabel("Input product & packaging")
+    .selectOption(String(v.id));
+  await modal.getByLabel("Quantity change").fill("-2");
+  await modal.getByLabel("Reason").fill("Damaged tins");
+  await modal.getByRole("button", { name: "Record change" }).click();
+  await modal.waitFor({ state: "hidden" });
+  assert.equal(await stockNow(), startingStock + 1000);
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await page.screenshot({ path: path.join(directory, "adjustments.png") });
+  await page.getByLabel("Filter movement type").selectOption("DAMAGE");
+  await page.getByLabel("Search adjustments").fill("Damaged tins");
+  await page.getByRole("button", { name: "View ledger" }).click();
+  await modal.getByText("Updated Interior Paint").waitFor();
+  await page.keyboard.press("Escape");
+  await goto("Inventory");
+  await page.screenshot({ path: path.join(directory, "inventory.png") });
+  await page.getByLabel("Search inventory").fill("Updated Interior");
+  await page
+    .getByLabel("Stock level", { exact: true })
+    .selectOption({ label: "In stock" });
+  await page.getByRole("button", { name: "View ledger" }).click();
+  await modal.getByText("Damaged tins").waitFor();
+  await page.keyboard.press("Escape");
   const security = await page.evaluate(() => ({
     node: typeof window.require,
     process: typeof window.process,
@@ -310,6 +637,135 @@ try {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.locator(".sidebar").waitFor();
   assert.equal((await bridge("snapshot")).sales.length, 1);
+  await goto("Categories");
+  await page.locator(".category-grid").waitFor();
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await page.screenshot({ path: path.join(directory, "categories.png") });
+  await page.getByLabel("Category contents").selectOption("used");
+  await page.getByLabel("Search categories").fill("QA Interior Paint");
+  assert.equal(await page.locator(".category-tile").count(), 1);
+  await page.getByRole("button", { name: "View Interior Emulsion" }).click();
+  await page.getByRole("dialog").getByText("QA Interior Paint").waitFor();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Add product" })
+    .click();
+  assert.equal(
+    await page
+      .getByRole("dialog")
+      .getByLabel("Category", { exact: true })
+      .locator("option:checked")
+      .innerText(),
+    "Interior Emulsion",
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .locator('input[type=file][aria-label="Category image"]')
+    .waitFor({ state: "attached" });
+  await page.keyboard.press("Escape");
+  await goto("Udhaar & Loans");
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Collect");
+  await page.getByLabel("Payment amount").fill("25");
+  await click("Record payment");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal((await bridge("snapshot")).customers[0].balance, 7500);
+  await click("Supplier Udhaar");
+  await click("Pay");
+  await page.getByLabel("Payment amount").fill("50");
+  await click("Record payment");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal((await bridge("snapshot")).suppliers[0].balance, 35000);
+  await click("Borrow from supplier");
+  await page.getByLabel("Supplier", { exact: true }).selectOption({ index: 1 });
+  await page.getByLabel("Loan amount").fill("200");
+  await click("Record loan");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  await click("Pay");
+  await page.getByLabel("Apply to").selectOption({ index: 1 });
+  await page.getByLabel("Payment amount").fill("50");
+  await click("Record payment");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal((await bridge("snapshot")).suppliers[0].loanBalance, 15000);
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await page.screenshot({ path: path.join(directory, "supplier-udhaar.png") });
+  await click("Customer Udhaar");
+  await click("Lend to customer");
+  await page.getByLabel("Customer", { exact: true }).selectOption({ index: 1 });
+  await page.getByLabel("Loan amount").fill("250");
+  await click("Record loan");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.equal((await bridge("snapshot")).customers[0].balance, 32500);
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await page.screenshot({ path: path.join(directory, "udhaar.png") });
+  await page.getByLabel("Balance filter").selectOption("settled");
+  await page.getByText("No matching balances").waitFor();
+  await page.getByLabel("Balance filter").selectOption("loans");
+  await page.getByLabel("Search balances").fill("QA Customer");
+  await click("Statement");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await goto("Purchases");
+  await click("New purchase");
+  await click("Add supplier");
+  const editor = page.getByRole("dialog").last();
+  await editor.getByLabel("Name", { exact: true }).fill("Direct supplier");
+  await editor.getByLabel("Brand", { exact: true }).fill("Direct brand");
+  await click("Save changes");
+  await click("New product & pack");
+  assert.equal(
+    await editor.getByLabel("Brand", { exact: true }).inputValue(),
+    "Direct brand",
+  );
+  await editor.getByLabel("Name", { exact: true }).fill("Direct enamel");
+  await click("Save changes");
+  await editor.getByLabel("Package size / label").fill("2 L");
+  await editor.getByLabel("Purchase cost").fill("80");
+  await editor.getByLabel("Retail price").fill("120");
+  await editor.getByLabel("Wholesale price").fill("100");
+  await click("Save changes");
+  await page.getByLabel("Package size / label").waitFor({ state: "hidden" });
+  assert.match(
+    await page.locator(".purchase-product input").inputValue(),
+    /Direct enamel/,
+  );
+  await page.getByLabel("Quantity", { exact: true }).fill("5");
+  await page.getByLabel("Amount paid", { exact: true }).fill("400");
+  await click("Receive purchase");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  const directStock = async () =>
+    (await bridge("snapshot")).variants.find(
+      (i) => i.product.name === "Direct enamel",
+    ).stock.quantity;
+  assert.equal(await directStock(), 5000);
+  await goto("Point of Sale");
+  await page.locator(".pos-search input").fill("Direct enamel");
+  await page.locator(".pos-search input").press("Enter");
+  await page.locator(".add-pos-customer").click();
+  await editor.getByLabel("Name", { exact: true }).fill("Credit customer");
+  await editor.getByLabel("Credit limit").fill("500");
+  await click("Save changes");
+  await click("Process Sale");
+  await click("Udhaar / Partial");
+  await page.screenshot({ path: path.join(directory, "credit-checkout.png") });
+  await page.getByRole("button", { name: /Complete sale/ }).click();
+  await page
+    .frameLocator('iframe[title="Invoice"]')
+    .getByText("Udhaar", { exact: true })
+    .waitFor();
+  await click("Close dialog");
+  assert.equal(await directStock(), 4000);
+  await goto("Udhaar & Loans");
+  const creditRow = page
+    .getByRole("row")
+    .filter({ hasText: "Credit customer" });
+  await creditRow.getByText("120.00", { exact: false }).first().waitFor();
+  await creditRow.getByRole("button", { name: "Statement" }).click();
+  await editor.getByText(/INV-/).first().waitFor();
+  assert.deepEqual(errors, []);
   console.log(
     JSON.stringify(
       {
@@ -317,18 +773,22 @@ try {
         packaged,
         checks: [
           "first-run setup",
-          "catalog UI",
-          "barcode scan",
+          "supplier brand to purchase to stock to full Udhaar and customer statement",
+          "automatic thermal printing with simulated printer",
+          "pending purchases, receipt, stock damage and inventory ledger",
+          "catalog UI, category cards and preselected product category",
+          "customer and supplier udhaar and loans",
+          "purchase and sale by product name",
           "partial sale",
-          "collection UI",
-          "all 19 pages",
+          "all 13 pages and removed navigation entries",
           "all PDF sizes",
           "Excel export",
           "backup",
           "USB backup",
           "printer dispatch (simulated devices)",
           "restore UI",
-          "offline checkout",
+          "cashier login, offline checkout, printing and admin sales history",
+          "two-way live Admin and Cashier updates",
           "restart persistence",
           "renderer isolation",
         ],

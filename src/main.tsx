@@ -7,15 +7,18 @@ import React, {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  LayoutDashboard,
+  House,
+  LayoutGrid,
+  ChevronDown,
+  CreditCard,
+  Tag,
   ShoppingCart,
   Receipt,
   Package,
-  Tags,
+  BookOpen,
   Layers,
   Boxes,
   ClipboardList,
-  Palette,
   Truck,
   Building2,
   Users,
@@ -24,7 +27,6 @@ import {
   ArrowUpRight,
   ChartNoAxesCombined,
   Settings,
-  ShieldCheck,
   Search,
   Plus,
   X,
@@ -39,23 +41,32 @@ import {
   RefreshCw,
   ArrowRight,
   PaintBucket,
-  Ellipsis,
-  SlidersHorizontal,
-  ScanBarcode,
   Minus,
   CheckCircle2,
   Clock,
   FileText,
   ArrowLeftRight,
-  ImagePlus,
   LockKeyhole,
-  TrendingUp,
+  Eye,
+  EyeOff,
+  UserRound,
+  LogIn,
+  CalendarDays,
+  ShoppingBag,
+  Zap,
+  Store,
+  ChartNoAxesColumn,
 } from "lucide-react";
 import "./styles.css";
+import storeLogo from "../assets/adnan-paint-store.png";
+
 type Row = Record<string, any>;
 declare global {
   interface Window {
-    paintpro?: { call: (action: string, payload?: any) => Promise<any> };
+    paintpro?: {
+      onStoreChange?: (cb: () => void) => () => void;
+      call: (action: string, payload?: any) => Promise<any>;
+    };
   }
 }
 const call = (action: string, payload: any = {}) => {
@@ -85,68 +96,20 @@ const titleCase = (s: string) =>
     .toLowerCase()
     .replace(/\b\w/g, (c) => c.toUpperCase());
 const nav = [
-  ["Dashboard", LayoutDashboard, "OVERVIEW"],
+  ["Dashboard", House],
   ["Point of Sale", ShoppingCart],
   ["Sales History", Receipt],
-  ["Products", Package, "CATALOG & STOCK"],
-  ["Brands", Tags],
+  ["Products", Package],
+  ["Udhaar & Loans", BookOpen],
   ["Categories", Layers],
   ["Inventory", Boxes],
   ["Stock Adjustments", ClipboardList],
-  ["Color Studio", Palette],
-  ["Purchases", Truck, "BUSINESS"],
+  ["Purchases", Truck],
   ["Suppliers", Building2],
   ["Customers", Users],
-  ["Customer Payments", ArrowDownLeft],
-  ["Supplier Payments", ArrowUpRight],
-  ["Expenses", Wallet],
-  ["Accounts", ArrowLeftRight],
-  ["Reports", ChartNoAxesCombined, "ADMINISTRATION"],
-  ["Staff Management", ShieldCheck],
+  ["Reports", ChartNoAxesCombined],
   ["Settings", Settings],
 ] as const;
-const pageInfo: Record<string, [string, string]> = {
-  Dashboard: [
-    "Business overview",
-    "A clear picture of your store, all in one place.",
-  ],
-  "Point of Sale": [
-    "Point of sale",
-    "Every shade. Every sale. One seamless checkout.",
-  ],
-  "Sales History": [
-    "Sales history",
-    "Review invoices, payments, returns, and exchanges.",
-  ],
-  Products: ["Products", "Your paint catalog, perfectly organized."],
-  Brands: ["Brands", "Manage the brands that make your shelves."],
-  Categories: ["Categories", "Keep your catalog easy to browse."],
-  Inventory: [
-    "Inventory",
-    "Know what is on your shelves, down to the last unit.",
-  ],
-  "Stock Adjustments": [
-    "Stock adjustments",
-    "Trace every change. Keep your inventory accurate.",
-  ],
-  "Color Studio": ["Color studio", "A little precision. A world of color."],
-  Purchases: ["Purchases", "From supplier order to stocked shelf."],
-  Suppliers: ["Suppliers", "Build better supplier relationships."],
-  Customers: ["Customers", "Know your customers and their balances."],
-  "Customer Payments": [
-    "Customer payments",
-    "Collect outstanding balances with confidence.",
-  ],
-  "Supplier Payments": [
-    "Supplier payments",
-    "Track every payment against your purchases.",
-  ],
-  Expenses: ["Expenses", "A clear view of your everyday business costs."],
-  Accounts: ["Accounts", "Cash, bank, and card activity in one place."],
-  Reports: ["Reports", "Turn your store activity into clear insights."],
-  "Staff Management": ["Staff management", "Give your team the right access."],
-  Settings: ["Settings", "Make PaintPro your own."],
-};
 function Button({ children, kind = "", className = "", ...props }: any) {
   return (
     <button className={`btn ${kind} ${className}`} {...props}>
@@ -392,36 +355,164 @@ function Stat({
     </div>
   );
 }
+function StoreBrand() {
+  return (
+    <div className="brand">
+      <div className="brand-image">
+        <img
+          className="brand-logo"
+          src={storeLogo}
+          alt="Adnan Paint Store"
+          width={2081}
+          height={756}
+        />
+      </div>
+    </div>
+  );
+}
+const usernameKey = "paintpro.rememberedUsername";
+function SignIn({
+  submit,
+  error,
+  busy,
+}: {
+  submit: (
+    event: React.FormEvent<HTMLFormElement>,
+    remember: boolean,
+  ) => Promise<void>;
+  error: string;
+  busy: boolean;
+}) {
+  const [saved] = useState(() => localStorage.getItem(usernameKey) || "");
+  const [remember, setRemember] = useState(Boolean(saved));
+  const [visible, setVisible] = useState(false);
+  const [help, setHelp] = useState(false);
+  return (
+    <main className="signin">
+      <div
+        className="signin-art"
+        role="img"
+        aria-label="Adnan Paint Store — Premium Paints, Better Tomorrow"
+      />
+      <form className="signin-panel" onSubmit={(e) => submit(e, remember)}>
+        <img className="signin-logo" src={storeLogo} alt="Adnan Paint Store" />
+        <div className="signin-rule" aria-hidden="true">
+          <span>
+            <LockKeyhole />
+          </span>
+        </div>
+        <h1>Sign in</h1>
+        <p>Access your account to continue</p>
+        <div className="signin-input">
+          <UserRound fill="currentColor" aria-hidden="true" />
+          <input
+            name="username"
+            aria-label="Username"
+            placeholder="Username"
+            defaultValue={saved}
+            autoComplete="username"
+            autoFocus={!saved}
+            required
+          />
+        </div>
+        <div className="signin-input">
+          <LockKeyhole aria-hidden="true" />
+          <input
+            name="password"
+            aria-label="Password"
+            placeholder="Password"
+            type={visible ? "text" : "password"}
+            autoComplete="current-password"
+            autoFocus={Boolean(saved)}
+            maxLength={128}
+            required
+          />
+          <button
+            type="button"
+            aria-label={visible ? "Hide password" : "Show password"}
+            onClick={() => setVisible(!visible)}
+          >
+            {visible ? <Eye /> : <EyeOff />}
+          </button>
+        </div>
+        <div className="signin-options">
+          <label title="Remember only the username on this device">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => {
+                setRemember(e.target.checked);
+                if (!e.target.checked) localStorage.removeItem(usernameKey);
+              }}
+            />
+            <Check aria-hidden="true" />
+            Remember me
+          </label>
+          <button type="button" onClick={() => setHelp(true)}>
+            Forgot Password?
+          </button>
+        </div>
+        {error && (
+          <div role="alert" className="error">
+            {error}
+          </div>
+        )}
+        <button className="signin-submit" disabled={busy} type="submit">
+          <LogIn />
+          {busy ? "Please wait…" : "Sign in"}
+        </button>
+        <div className="signin-rule signin-caption">
+          Your trusted paint store solution
+        </div>
+      </form>
+      {help && (
+        <Modal title="Forgot Password?" onClose={() => setHelp(false)}>
+          <p>
+            Cashiers can ask the store administrator to set a new password in
+            Settings → Cashiers → Edit.
+          </p>
+          <p className="mt-4">
+            For an administrator account, contact your store’s system support.
+            PaintPro does not offer an automatic password reset.
+          </p>
+          <div className="form-actions">
+            <Button kind="primary" onClick={() => setHelp(false)}>
+              Back to sign in
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </main>
+  );
+}
 function Auth({ setup, onDone }: any) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const submit = async (
+    e: React.FormEvent<HTMLFormElement>,
+    remember = false,
+  ) => {
+    e.preventDefault();
+    if (busy) return;
+    const values = Object.fromEntries(new FormData(e.currentTarget));
+    setBusy(true);
+    setError("");
+    try {
+      await call(setup ? "setup" : "login", values);
+      if (!setup && remember)
+        localStorage.setItem(usernameKey, String(values.username).trim());
+      await onDone();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!setup) return <SignIn submit={submit} error={error} busy={busy} />;
   return (
     <div className="auth">
       <div className="auth-art">
-        <div className="brand">
-          <div className="brand-icon">
-            <PaintBucket />
-          </div>
-          <span>
-            PaintPro<b>STORE MANAGEMENT</b>
-          </span>
-        </div>
-        <div className="auth-copy">
-          <span className="eyebrow">A BETTER WAY TO RUN YOUR STORE</span>
-          <h1>
-            Your business.
-            <br />
-            In perfect color.
-          </h1>
-          <p>
-            From the first order to the final coat, bring your entire paint
-            business together.
-          </p>
-          <div className="auth-features">
-            Offline by design <i /> Made for your business <i /> Built to last
-          </div>
-        </div>
-        <small>Product developed by Devzone System</small>
+        <StoreBrand />
         <div className="paint-ring one" />
         <div className="paint-ring two" />
       </div>
@@ -430,72 +521,42 @@ function Auth({ setup, onDone }: any) {
           <span className="login-icon">
             <LockKeyhole size={24} />
           </span>
-          <h2>{setup ? "Let’s set up your store" : "Welcome back"}</h2>
-          <p>
-            {setup
-              ? "Create your administrator account to get started."
-              : "Sign in to your PaintPro workspace."}
-          </p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              setError("");
-              try {
-                await call(
-                  setup ? "setup" : "login",
-                  Object.fromEntries(new FormData(e.currentTarget)),
-                );
-                onDone();
-              } catch (e: any) {
-                setError(e.message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {setup && (
-              <>
-                <Field label="Your name">
-                  <input name="name" required autoFocus />
-                </Field>
-                <Field label="Shop name">
-                  <input name="shopName" required />
-                </Field>
-                <Field label="Currency">
-                  <select name="currency">
-                    <option value="PKR">PKR · Pakistani rupee</option>
-                    <option value="USD">USD · US dollar</option>
-                    <option value="AED">AED · UAE dirham</option>
-                    <option value="GBP">GBP · British pound</option>
-                    <option value="EUR">EUR · Euro</option>
-                    <option value="INR">INR · Indian rupee</option>
-                  </select>
-                </Field>
-              </>
-            )}
-            <Field label="Username">
+          <h2>Create administrator account</h2>
+          <form onSubmit={submit}>
+            <Field label="Your name">
+              <input name="name" required autoFocus />
+            </Field>
+            <Field label="Shop name">
               <input
-                name="username"
-                autoComplete="username"
+                name="shopName"
+                defaultValue="Adnan Paint Store"
                 required
-                autoFocus={!setup}
               />
+            </Field>
+            <Field label="Currency">
+              <select name="currency">
+                <option value="PKR">PKR · Pakistani rupee</option>
+                <option value="USD">USD · US dollar</option>
+                <option value="AED">AED · UAE dirham</option>
+                <option value="GBP">GBP · British pound</option>
+                <option value="EUR">EUR · Euro</option>
+                <option value="INR">INR · Indian rupee</option>
+              </select>
+            </Field>
+
+            <Field label="Username">
+              <input name="username" autoComplete="username" required />
             </Field>
             <Field
               label="Password"
-              hint={
-                setup
-                  ? "At least 10 characters. Keep your admin password safe."
-                  : undefined
-              }
+              hint="At least 10 characters. Keep your admin password safe."
             >
               <input
                 name="password"
                 type="password"
-                minLength={setup ? 10 : undefined}
+                minLength={10}
                 maxLength={128}
-                autoComplete={setup ? "new-password" : "current-password"}
+                autoComplete="new-password"
                 required
               />
             </Field>
@@ -505,13 +566,10 @@ function Auth({ setup, onDone }: any) {
               </div>
             )}
             <Button disabled={busy} kind="primary" className="full">
-              {busy ? "Please wait…" : setup ? "Create store" : "Sign in"}
+              {busy ? "Please wait…" : "Create store"}
               <ArrowRight size={17} />
             </Button>
           </form>
-          <p className="auth-note">
-            <ShieldCheck size={15} /> Your data stays on this computer.
-          </p>
         </div>
       </div>
     </div>
@@ -520,20 +578,65 @@ function Auth({ setup, onDone }: any) {
 function App() {
   const [status, setStatus] = useState<Row | null>(null),
     [data, setData] = useState<Row | null>(null),
-    [page, setPage] = useState("Dashboard"),
+    [requestedPage, setPage] = useState("Dashboard"),
     [globalSearch, setGlobalSearch] = useState(""),
     [toast, setToast] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const cashier = data?.user.role === "Cashier";
+  const page = cashier ? "Point of Sale" : requestedPage;
+  const [online, setOnline] = useState(true);
   const searchRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    const day = TODAY();
+    const timer = window.setInterval(async () => {
+      try {
+        const state = await call("status");
+        if (!active) return;
+        setOnline(state.user?.id === data.user.id);
+        if (
+          state.user?.id === data.user.id &&
+          (TODAY() !== day || state.lastBackupId !== data.backups[0]?.id)
+        ) {
+          await load();
+        }
+      } catch {
+        if (active) setOnline(false);
+      }
+    }, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [data]);
+  React.useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [page]);
+  const request = useRef(0);
   async function load() {
+    const token = ++request.current;
     const st = await call("status");
+    if (token !== request.current) return;
+    const next = st.user ? await call("snapshot") : null;
+    if (token !== request.current) return;
     setStatus(st);
-    if (st.user) setData(await call("snapshot"));
-    else setData(null);
+    setOnline(true);
+    if (st.user) setData(next);
+    else {
+      setData(null);
+      setPage("Dashboard");
+      setGlobalSearch("");
+      setError("");
+      setToast("");
+    }
   }
   useEffect(() => {
-    load().catch((e) => setError(e.message));
+    const refresh = () => load().catch((e) => setError(e.message));
+    const unsubscribe = window.paintpro?.onStoreChange?.(refresh);
+    refresh();
+    return unsubscribe;
   }, []);
   useEffect(() => {
     if (toast) {
@@ -565,7 +668,10 @@ function App() {
     const fn = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault();
-        searchRef.current?.focus();
+        (
+          document.querySelector<HTMLInputElement>(".pos-search input") ??
+          searchRef.current
+        )?.focus();
       }
       if (e.key === "F2") {
         e.preventDefault();
@@ -584,14 +690,9 @@ function App() {
         Suppliers: "purchase",
         "Stock Adjustments": "inventory",
         Inventory: "inventory",
-        Brands: "catalog",
+        "Udhaar & Loans": "sale",
         Categories: "catalog",
-        "Color Studio": "mixing",
-        "Supplier Payments": "purchase",
-        Expenses: "expense",
-        Accounts: "accounts",
         Reports: "reports",
-        "Staff Management": "users",
         Settings: "backup",
       } as Row
     )[p] ||
@@ -602,14 +703,9 @@ function App() {
           Suppliers: "purchase",
           "Stock Adjustments": "inventory",
           Inventory: "inventory",
-          Brands: "catalog",
+          "Udhaar & Loans": "sale",
           Categories: "catalog",
-          "Color Studio": "mixing",
-          "Supplier Payments": "purchase",
-          Expenses: "expense",
-          Accounts: "accounts",
           Reports: "reports",
-          "Staff Management": "users",
           Settings: "backup",
         } as Row
       )[p],
@@ -622,6 +718,7 @@ function App() {
         <p>{error || "Preparing your workspace…"}</p>
       </div>
     );
+  const dashboard = page === "Dashboard";
   if (!status.user) return <Auth setup={status.setup} onDone={load} />;
   const ctx = {
     data,
@@ -641,45 +738,38 @@ function App() {
     <Context.Provider value={ctx}>
       <div className="app-shell">
         <aside className="sidebar">
-          <div className="brand">
-            <div className="brand-icon">
-              <PaintBucket size={26} />
-            </div>
-            <span>
-              PaintPro<b>STORE MANAGEMENT</b>
-            </span>
-          </div>
+          <div
+            className="store-mark"
+            role="img"
+            aria-label="Adnan Paint Store"
+          />
           <nav>
-            {nav.map(([name, Icon, group]) => (
-              <React.Fragment key={name}>
-                {group && <div className="nav-group">{group}</div>}
-                {permitted(name) && (
-                  <button
-                    aria-label={name}
-                    className={page === name ? "active" : ""}
-                    onClick={() => {
-                      setPage(name);
-                      setGlobalSearch("");
-                    }}
-                  >
-                    <Icon size={18} />
-                    <span>{name}</span>
-                    {name === "Point of Sale" ? (
-                      <kbd>F2</kbd>
-                    ) : page === name ? (
-                      <span className="nav-dot" />
-                    ) : null}
-                  </button>
-                )}
-              </React.Fragment>
-            ))}
+            {nav
+              .filter(([name]) =>
+                cashier ? name === "Point of Sale" : permitted(name),
+              )
+              .map(([name, Icon]) => (
+                <button
+                  key={name}
+                  aria-current={page === name ? "page" : undefined}
+                  aria-label={cashier ? "POS" : name}
+                  className={page === name ? "active" : ""}
+                  onClick={() => {
+                    setPage(name);
+                    setGlobalSearch("");
+                  }}
+                >
+                  <Icon size={18} />
+                  <span>{cashier ? "POS" : name}</span>
+                </button>
+              ))}
           </nav>
-          <div className="sidebar-bottom">
-            <span className="offline-dot" /> Offline workspace <span>v1.0</span>
-          </div>
           <button
             className="profile"
-            onClick={() => run("logout", {}, "Signed out").catch(() => {})}
+            title="Sign out"
+            aria-label="Sign out"
+            disabled={busy}
+            onClick={() => run("logout", {}, "").catch(() => {})}
           >
             <span className="avatar">
               {data!.user.name.slice(0, 2).toUpperCase()}
@@ -691,12 +781,12 @@ function App() {
             <LogOut size={17} />
           </button>
         </aside>
-        <div className="main-shell">
+        <div
+          className={
+            page === "Point of Sale" ? "main-shell pos-shell" : "main-shell"
+          }
+        >
           <header className="topbar">
-            <div className="breadcrumb">
-              Workspace <ChevronRight size={14} />
-              <b>{page}</b>
-            </div>
             <div className="global-search">
               <Search size={17} />
               <input
@@ -704,45 +794,80 @@ function App() {
                 value={globalSearch}
                 onChange={(e) => {
                   setGlobalSearch(e.target.value);
-                  if (e.target.value) setPage("Products");
+                  if (e.target.value && page !== "Point of Sale")
+                    setPage("Products");
                 }}
-                placeholder="Search products, SKU, or barcode"
+                placeholder="Search products..."
+                aria-label="Search by product name or brand"
+                aria-keyshortcuts="Control+k"
               />
-              <kbd>Ctrl K</kbd>
+              {page === "Point of Sale" && <kbd>Ctrl + K</kbd>}
+            </div>
+            <div className="store-date">
+              <CalendarDays size={22} />
+              {new Date().toLocaleDateString("en-US", {
+                weekday: "short",
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })}
             </div>
             <div className="topbar-store">
-              <span className="online-dot" />
+              <Store size={22} />
               <span>{data!.settings.shopName}</span>
             </div>
           </header>
           <main>
-            <div className="page-heading">
-              <div>
-                <div className="eyebrow">YOUR STORE, CONNECTED</div>
-                <h1>{pageInfo[page][0]}</h1>
-                <p>{pageInfo[page][1]}</p>
+            {page === "Point of Sale" ? (
+              <div className="pos-banner">
+                <h1>Point of Sale</h1>
+                <p>Fast. Simple. Efficient.</p>
               </div>
-              <div className="date-chip">
-                <Clock size={16} />
-                {new Date().toLocaleDateString("en", {
-                  weekday: "short",
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric",
-                })}
-              </div>
-            </div>
+            ) : (
+              !dashboard &&
+              page !== "Sales History" &&
+              page !== "Products" &&
+              page !== "Categories" &&
+              ![
+                "Udhaar & Loans",
+                "Stock Adjustments",
+                "Inventory",
+                "Purchases",
+              ].includes(page) && (
+                <div className="page-heading">
+                  <h1>{page}</h1>
+                </div>
+              )
+            )}
             <Page key={page} />
-            <footer className="app-footer">
-              <span>
-                PaintPro <i /> Product developed by Devzone System
-              </span>
-              <span>
-                <span className="offline-dot" /> All changes saved locally
-              </span>
-            </footer>
           </main>
         </div>
+        <footer className="store-footer">
+          <span title="Local store database">
+            <span
+              className="status-dot"
+              style={{ background: online ? undefined : "var(--wine)" }}
+            />{" "}
+            {online ? "System Online" : "System Offline"} <i />{" "}
+            {cashier ? (
+              "Point of Sale"
+            ) : (
+              <>
+                Last Backup:{" "}
+                {data!.backups?.[0]
+                  ? (date(data!.backups[0].createdAt) === TODAY()
+                      ? "Today"
+                      : date(data!.backups[0].createdAt)) +
+                    " at " +
+                    time(data!.backups[0].createdAt)
+                  : "No backup yet"}
+              </>
+            )}
+          </span>
+          <em>
+            Powered by <b>Devzone System</b>
+          </em>
+        </footer>
         {busy && <div className="busy-line" />}
         {toast && (
           <div className="toast">
@@ -781,39 +906,71 @@ function Page() {
       return <Transactions kind="purchase" />;
     case "Products":
       return <Catalog />;
-    case "Brands":
-      return <Master entity="brand" />;
+    case "Udhaar & Loans":
+      return <UdhaarAndLoans />;
     case "Categories":
-      return <Master entity="category" />;
+      return <Categories />;
     case "Inventory":
       return <Inventory />;
     case "Stock Adjustments":
       return <Inventory adjustments />;
-    case "Color Studio":
-      return <Studio />;
     case "Customers":
       return <Master entity="customer" />;
     case "Suppliers":
       return <Master entity="supplier" />;
-    case "Customer Payments":
-      return <Payments kind="customer" />;
-    case "Supplier Payments":
-      return <Payments kind="supplier" />;
-    case "Expenses":
-      return <Expenses />;
-    case "Accounts":
-      return <Accounts />;
     case "Reports":
       return <Reports />;
-    case "Staff Management":
-      return <Master entity="user" />;
     case "Settings":
       return <Preferences />;
     default:
       return null;
   }
 }
+function dailyChange(
+  current: number,
+  previous: number,
+  fmt: (value: number) => string,
+) {
+  if (previous === 0 && current !== 0)
+    return (current > 0 ? "+" : "") + fmt(current) + " today";
+  const change = previous
+    ? ((current - previous) / Math.abs(previous)) * 100
+    : 0;
+  return (
+    change.toLocaleString("en", {
+      maximumFractionDigits: 1,
+      signDisplay: "exceptZero",
+    }) + "% vs yesterday"
+  );
+}
+function DashboardMetric({
+  change,
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: string;
+  change: string;
+  icon: typeof ShoppingCart;
+}) {
+  return (
+    <div className="dashboard-metric card">
+      <span>
+        <Icon size={28} />
+      </span>
+      <div>
+        {label}
+        <strong className={value.length > 12 ? "long-value" : ""}>
+          {value}
+        </strong>
+        <small>{change}</small>
+      </div>
+    </div>
+  );
+}
 function Dashboard() {
+  const [addingProduct, setAddingProduct] = useState(false);
   const { data: d, fmt, setPage, can } = useApp();
   const [period, setPeriod] = useState(7);
   const today = TODAY();
@@ -857,170 +1014,309 @@ function Dashboard() {
         ),
     };
   });
-  const max = Math.max(1, ...trend.map((i) => i.total)),
-    min = Math.min(0, ...trend.map((i) => i.total));
-  const points = trend
-    .map(
-      (v, i) =>
-        `${(i * 720) / (period - 1)},${178 - ((v.total - min) / (max - min)) * 150}`,
-    )
-    .join(" ");
+  const yesterday = trend[period - 2];
+  const previousPurchases = sum(
+    d.purchases.filter(
+      (p: Row) =>
+        p.status === "RECEIVED" && date(p.receivedAt) === yesterday.date,
+    ),
+    "total",
+  );
+  const stockDelta = sum(
+    d.movements.filter((m: Row) => date(m.createdAt) === today),
+    "quantity",
+  );
+  const [highlight, setHighlight] = useState<number | null>(null);
+  const selected = highlight ?? period - 1;
+  const max = trend.every((day) => day.total === 0)
+    ? 10000
+    : Math.max(0, ...trend.map((i) => i.total));
+  const min = Math.min(0, ...trend.map((i) => i.total));
+  const x = (i: number) => (i * 720) / (period - 1);
+  const y = (amount: number) => 150 - ((amount - min) * 150) / (max - min);
+  const points = trend.map((v, i) => x(i) + "," + y(v.total)).join(" ");
+  const ticks = Array.from({ length: 7 }, (_, i) =>
+    Math.round((i * (period - 1)) / 6),
+  );
+  const axis = new Intl.NumberFormat("en", {
+    notation: "compact",
+    maximumFractionDigits: 2,
+  });
   const month = TODAY().slice(0, 7),
     monthly = d.sales.filter((s: Row) => date(s.createdAt).startsWith(month));
   return (
     <>
-      <div className="welcome-strip">
-        <div>
-          <span className="welcome-icon">
-            <TrendingUp size={22} />
-          </span>
-          <div>
-            <h3>Here’s how your store is doing today.</h3>
-            <p>Live figures from your local business records.</p>
-          </div>
+      <div className="dashboard-stage">
+        <div className="dashboard-greeting">
+          <h1>Welcome Back, {d.user.name.trim().split(/\s+/)[0]}!</h1>
+          <p>Manage your store with ease and grow your business.</p>
         </div>
-        <Button kind="primary" onClick={() => setPage("Point of Sale")}>
-          <Plus size={17} /> New sale
-        </Button>
-      </div>
-      <div className="stats-grid">
-        <Stat
-          label="Today’s sales"
-          value={fmt(revenue)}
-          caption={`${sales.length} completed invoices`}
-          icon={ShoppingCart}
-        />
-        {can("purchase") && (
-          <Stat
-            label="Today’s purchases"
-            value={fmt(sum(purchases, "total"))}
-            caption={`${purchases.length} received purchases`}
-            icon={Truck}
+        <div className="dashboard-metrics">
+          <DashboardMetric
+            label="Today’s Sales"
+            change={dailyChange(revenue, yesterday.total, fmt)}
+            value={fmt(revenue)}
+            icon={ShoppingCart}
           />
-        )}
-        {can("profit") && (
-          <Stat
-            label="Today’s gross profit"
-            value={fmt(profit)}
-            caption="Net sales less cost of goods sold"
-            icon={ChartNoAxesCombined}
+          {can("purchase") && (
+            <DashboardMetric
+              label="Today’s Purchases"
+              change={dailyChange(
+                sum(purchases, "total"),
+                previousPurchases,
+                fmt,
+              )}
+              value={fmt(sum(purchases, "total"))}
+              icon={ShoppingBag}
+            />
+          )}
+          <DashboardMetric
+            label="Total Stock Items"
+            change={
+              stockDelta
+                ? (stockDelta > 0 ? "+" : "") + qty(stockDelta) + " today"
+                : "No change"
+            }
+            value={qty(
+              d.variants.reduce(
+                (total: number, v: Row) => total + (v.stock?.quantity || 0),
+                0,
+              ),
+            )}
+            icon={Package}
           />
-        )}
-        <Stat
-          label={can("profit") ? "Inventory value" : "Products in catalog"}
-          value={
-            can("profit")
-              ? fmt(
-                  d.variants.reduce(
-                    (s: number, v: Row) =>
-                      s +
-                      Math.round((v.cost * (v.stock?.quantity || 0)) / 1000),
-                    0,
-                  ),
-                )
-              : d.products.length
-          }
-          caption={`${d.products.length} products · ${d.variants.length} packaging variants`}
-          icon={Boxes}
-        />
-      </div>
-      <div className="dashboard-grid">
-        <Section
-          title="Sales overview"
-          subtitle="Net sales after returns"
-          action={
-            <select
-              className="compact"
-              value={period}
-              onChange={(e) => setPeriod(+e.target.value)}
-            >
-              <option value={7}>Last 7 days</option>
-              <option value={30}>Last 30 days</option>
-            </select>
-          }
-        >
-          <div className="chart-summary">
-            <strong>{fmt(sum(trend, "total"))}</strong>
-            <Badge>Net sales</Badge>
-          </div>
-          <div className="sales-chart">
-            <div className="chart-scale">
-              <span>{fmt(max)}</span>
-              <span>{fmt((max + min) / 2)}</span>
-              <span>{fmt(min)}</span>
-            </div>
-            <svg
-              viewBox="0 0 720 205"
-              preserveAspectRatio="none"
-              role="img"
-              aria-label={`Sales trend: ${trend.map((i) => `${i.label} ${fmt(i.total)}`).join(", ")}`}
-            >
-              <defs>
-                <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" stopColor="#44a1a4" stopOpacity=".18" />
-                  <stop offset="1" stopColor="#44a1a4" stopOpacity=".01" />
-                </linearGradient>
-              </defs>
-              {[28, 103, 178].map((y) => (
-                <line
-                  key={y}
-                  x1="0"
-                  x2="720"
-                  y1={y}
-                  y2={y}
-                  stroke="#e2eaea"
-                  strokeDasharray="4 5"
-                />
-              ))}
-              <polygon points={`0,178 ${points} 720,178`} fill="url(#area)" />
-              <polyline
-                points={points}
-                fill="none"
-                stroke="#44a1a4"
-                strokeWidth="3"
-                vectorEffect="non-scaling-stroke"
-              />
-              {trend.map((v, i) => (
-                <circle
-                  key={v.date}
-                  cx={(i * 720) / (period - 1)}
-                  cy={178 - ((v.total - min) / (max - min)) * 150}
-                  r={period === 7 ? 4 : 2}
-                  fill="#fff"
-                  stroke="#44a1a4"
-                  strokeWidth="2"
+          <DashboardMetric
+            label="Total Customers"
+            change={
+              d.newCustomers ? "+" + d.newCustomers + " today" : "No change"
+            }
+            value={d.customers.length.toLocaleString()}
+            icon={Users}
+          />
+        </div>
+        <div className="dashboard-grid">
+          <Section
+            className="overview"
+            title={
+              <>
+                <ChartNoAxesColumn /> Sales Overview
+              </>
+            }
+            action={
+              <div className="period-control">
+                <CalendarDays size={18} />
+                <select
+                  aria-label="Sales period"
+                  className="compact"
+                  value={period}
+                  onChange={(e) => {
+                    setHighlight(null);
+                    setPeriod(Number(e.target.value));
+                  }}
                 >
-                  <title>
-                    {v.label}: {fmt(v.total)}
-                  </title>
-                </circle>
-              ))}
-            </svg>
-          </div>
-          <div className="chart-labels">
-            {trend
-              .filter(
-                (_, i) =>
-                  i === 0 ||
-                  i === period - 1 ||
-                  i % Math.ceil(period / 6) === 0,
-              )
-              .map((i) => (
-                <span key={i.date}>{i.label}</span>
-              ))}
-          </div>
-        </Section>
-        <Section title="At a glance" subtitle="Your business essentials">
-          <div className="glance">
-            <div>
-              <span className="glance-icon">
-                <Users size={19} />
-              </span>
-              <span>
-                Total customers<small>All customer types</small>
-              </span>
-              <strong>{d.customers.length}</strong>
+                  <option value={7}>Last 7 Days</option>
+                  <option value={30}>Last 30 Days</option>
+                </select>
+              </div>
+            }
+          >
+            <div className="sales-chart">
+              <div className="chart-scale">
+                {[4, 3, 2, 1, 0].map((step) => (
+                  <span key={step}>
+                    {axis.format((min + ((max - min) * step) / 4) / 100)}
+                  </span>
+                ))}
+              </div>
+              <div
+                className="chart-plot"
+                onPointerLeave={() => setHighlight(null)}
+                onPointerMove={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect();
+                  setHighlight(
+                    Math.min(
+                      period - 1,
+                      Math.max(
+                        0,
+                        Math.round(
+                          ((e.clientX - box.left) / box.width) * (period - 1),
+                        ),
+                      ),
+                    ),
+                  );
+                }}
+              >
+                <svg
+                  viewBox="0 0 720 150"
+                  preserveAspectRatio="none"
+                  role="img"
+                  aria-label={trend
+                    .map((i) => i.label + " " + fmt(i.total))
+                    .join(", ")}
+                >
+                  <defs>
+                    <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+                      <stop stopColor="#ad163a" stopOpacity=".26" />
+                      <stop offset="1" stopColor="#ad163a" stopOpacity=".015" />
+                    </linearGradient>
+                  </defs>
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <line
+                      key={i}
+                      x1="0"
+                      x2="720"
+                      y1={37.5 * i}
+                      y2={37.5 * i}
+                      stroke="#e5e9f2"
+                    />
+                  ))}
+                  {ticks.map((i) => (
+                    <line
+                      key={i}
+                      x1={x(i)}
+                      x2={x(i)}
+                      y1="0"
+                      y2="150"
+                      stroke="#edf0f6"
+                    />
+                  ))}
+                  <polygon
+                    points={`0,150 ${points} 720,150`}
+                    fill="url(#area)"
+                  />
+                  <polyline
+                    points={points}
+                    fill="none"
+                    stroke="#a20e32"
+                    strokeWidth="2.5"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+                {trend.map((v, i) => (
+                  <span
+                    key={v.date}
+                    className={
+                      selected === i ? "chart-point highlighted" : "chart-point"
+                    }
+                    title={v.label + " · " + fmt(v.total)}
+                    style={{
+                      left: x(i) / 7.2 + "%",
+                      top: y(v.total) / 1.5 + "%",
+                      width: period === 7 ? 10 : 6,
+                    }}
+                  />
+                ))}
+                <span
+                  className="chart-bubble"
+                  style={{
+                    left: x(selected) / 7.2 + "%",
+                    top: y(trend[selected].total) / 1.5 + "%",
+                    transform:
+                      "translate(" +
+                      (-100 * selected) / (period - 1) +
+                      "%," +
+                      (y(trend[selected].total) < 44
+                        ? "14px"
+                        : "calc(-100% - 14px)") +
+                      ")",
+                  }}
+                >
+                  {fmt(trend[selected].total)}
+                </span>
+                {ticks.map((i) => (
+                  <span
+                    key={i}
+                    className="chart-date"
+                    style={{ left: x(i) / 7.2 + "%" }}
+                  >
+                    {trend[i].label}
+                  </span>
+                ))}
+              </div>
             </div>
+          </Section>
+          <Section
+            className="quick-actions"
+            title={
+              <>
+                <Zap fill="currentColor" /> Quick Actions
+              </>
+            }
+          >
+            <button onClick={() => setPage("Point of Sale")}>
+              <ShoppingCart /> New Sale <ChevronRight size={18} />
+            </button>
+            {can("catalog") && (
+              <button onClick={() => setAddingProduct(true)}>
+                <Package /> Add Product <ChevronRight size={18} />
+              </button>
+            )}
+            {can("reports") && (
+              <button onClick={() => setPage("Reports")}>
+                <ChartNoAxesColumn /> View Reports <ChevronRight size={18} />
+              </button>
+            )}
+            {can("backup") && (
+              <button onClick={() => setPage("Settings")}>
+                <Settings /> Settings <ChevronRight size={18} />
+              </button>
+            )}
+          </Section>
+        </div>
+      </div>
+      {addingProduct && (
+        <MasterEditor
+          entity="product"
+          record={{}}
+          onClose={() => setAddingProduct(false)}
+        />
+      )}
+      <div className="dashboard-details">
+        <div className="dashboard-financials">
+          <Stat
+            label="Net sales"
+            value={fmt(sum(trend, "total"))}
+            caption={period + " days"}
+            icon={ShoppingCart}
+          />
+          <Stat
+            label="Today’s invoices"
+            value={sales.length}
+            caption={
+              can("purchase")
+                ? purchases.length + " received purchases"
+                : "Completed sales"
+            }
+            icon={Receipt}
+          />
+          {can("profit") && (
+            <Stat
+              label="Today’s gross profit"
+              value={fmt(profit)}
+              caption="Net sales less cost of goods sold"
+              icon={ChartNoAxesCombined}
+            />
+          )}
+          <Stat
+            label={can("profit") ? "Inventory value" : "Products in catalog"}
+            value={
+              can("profit")
+                ? fmt(
+                    d.variants.reduce(
+                      (s: number, v: Row) =>
+                        s +
+                        Math.round((v.cost * (v.stock?.quantity || 0)) / 1000),
+                      0,
+                    ),
+                  )
+                : d.products.length
+            }
+            caption={`${d.products.length} products · ${d.variants.length} packaging variants`}
+            icon={Boxes}
+          />
+        </div>
+        <Section title="At a glance">
+          <div className="glance">
             <div>
               <span className="glance-icon">
                 <ArrowDownLeft size={19} />
@@ -1063,27 +1359,11 @@ function Dashboard() {
               </strong>
             </div>
           </div>
-          <div className="studio-promo">
-            <Palette size={24} />
-            <div>
-              <b>Every shade, made yours.</b>
-              <p>Create and track manual paint mixes.</p>
-            </div>
-            {can("mixing") && (
-              <button
-                aria-label="Open color studio"
-                onClick={() => setPage("Color Studio")}
-              >
-                <ArrowRight size={18} />
-              </button>
-            )}
-          </div>
         </Section>
       </div>
       <div className="dashboard-bottom">
         <Section
           title="Recent sales"
-          subtitle="The latest activity at your counter"
           action={
             <Button kind="text" onClick={() => setPage("Sales History")}>
               View all <ArrowRight size={15} />
@@ -1183,11 +1463,11 @@ const options = (rows: Row[], label = "name") =>
 function fields(entity: string, d: Row): FieldDef[] {
   const common: FieldDef[] = [{ key: "name", label: "Name", required: true }];
   switch (entity) {
-    case "brand":
     case "category":
       return [
         ...common,
         { key: "description", label: "Description", type: "textarea" },
+        { key: "image", label: "Category image", type: "image" },
       ];
     case "unit":
       return [
@@ -1219,7 +1499,13 @@ function fields(entity: string, d: Row): FieldDef[] {
                 hint: "Zero allows fully paid sales only.",
               },
             ]
-          : []),
+          : [
+              {
+                key: "brandName",
+                label: "Brand",
+                hint: "Default brand for this supplier’s new products.",
+              },
+            ]),
         { key: "phone", label: "Phone" },
         { key: "address", label: "Address", type: "textarea" },
         {
@@ -1229,32 +1515,12 @@ function fields(entity: string, d: Row): FieldDef[] {
           hint: "Enter once when creating this record.",
         },
       ];
-    case "cashAccount":
-      return [
-        ...common,
-        {
-          key: "type",
-          label: "Account type",
-          type: "select",
-          options: ["Cash", "Bank", "Card"],
-        },
-        { key: "openingBalance", label: "Opening balance", type: "number" },
-      ];
-    case "color":
-      return [
-        ...common,
-        { key: "code", label: "Shade code", required: true },
-        { key: "hex", label: "Color swatch", type: "color" },
-      ];
     case "product":
       return [
         ...common,
-        { key: "sku", label: "SKU", required: true },
         {
-          key: "brandId",
+          key: "brandName",
           label: "Brand",
-          type: "select",
-          options: [{ value: "", label: "Unbranded" }, ...options(d.brands)],
         },
         {
           key: "categoryId",
@@ -1292,11 +1558,6 @@ function fields(entity: string, d: Row): FieldDef[] {
           type: "number",
           hint: "For example: 20 for a bucket containing 20 liters.",
         },
-        {
-          key: "barcode",
-          label: "Barcode",
-          hint: "Leave blank to generate a unique code.",
-        },
         { key: "cost", label: "Purchase cost", type: "number" },
         { key: "retail", label: "Retail price", type: "number" },
         { key: "wholesale", label: "Wholesale price", type: "number" },
@@ -1308,25 +1569,6 @@ function fields(entity: string, d: Row): FieldDef[] {
           hint: "Applied on creation only.",
         },
         { key: "active", label: "Active packaging", type: "checkbox" },
-      ];
-    case "user":
-      return [
-        ...common,
-        { key: "username", label: "Username", required: true },
-        {
-          key: "password",
-          label: "Password",
-          type: "password",
-          hint: "At least 10 characters. Leave blank when editing to keep the current password.",
-        },
-        {
-          key: "roleId",
-          label: "Role",
-          type: "select",
-          options: options(d.roles),
-          required: true,
-        },
-        { key: "active", label: "Active account", type: "checkbox" },
       ];
     case "customerPrice":
       return [
@@ -1371,11 +1613,9 @@ function DynamicForm({
             ? true
             : f.type === "number"
               ? 0
-              : f.type === "color"
-                ? "#44A1A4"
-                : f.type === "select"
-                  ? (f.options?.[0]?.value ?? f.options?.[0] ?? "")
-                  : ""),
+              : f.type === "select"
+                ? (f.options?.[0]?.value ?? f.options?.[0] ?? "")
+                : ""),
       ]),
     ),
   );
@@ -1421,6 +1661,7 @@ function DynamicForm({
                 {values[f.key] && <img src={values[f.key]} />}
                 <input
                   type="file"
+                  aria-label={f.label}
                   accept="image/png,image/jpeg,image/webp"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -1430,8 +1671,13 @@ function DynamicForm({
                       return;
                     }
                     const reader = new FileReader();
-                    reader.onload = () =>
-                      setValues({ ...values, [f.key]: reader.result });
+                    reader.onload = () => {
+                      setError("");
+                      setValues((previous: Row) => ({
+                        ...previous,
+                        [f.key]: reader.result,
+                      }));
+                    };
                     reader.readAsDataURL(file);
                   }}
                 />
@@ -1478,9 +1724,17 @@ function DynamicForm({
     </form>
   );
 }
-function MasterEditor({ entity, record, onClose }: any) {
+function MasterEditor({
+  entity,
+  record,
+  onClose,
+  onSaved,
+  purchasing = false,
+}: any) {
   const { data, run } = useApp();
   const prepared = { ...record };
+  if (entity === "product" || entity === "supplier")
+    prepared.brandName = record?.brand?.name || record?.brandName || "";
   for (const key of ["openingBalance", "creditLimit", "price"])
     if (prepared[key] !== undefined) prepared[key] /= 100;
   if (entity === "variant") {
@@ -1488,56 +1742,289 @@ function MasterEditor({ entity, record, onClose }: any) {
       if (prepared[key] !== undefined) prepared[key] /= 100;
     prepared.capacity = (record?.capacity ?? 1000) / 1000;
     prepared.minimum = (record?.minimum ?? 0) / 1000;
-    prepared.barcode = record?.barcodes?.[0]?.code || "";
     prepared.openingStock = 0;
   }
   return (
     <Modal
-      title={`${record?.id ? "Edit" : "New"} ${entity === "variant" ? "packaging variant" : entity === "cashAccount" ? "cash account" : entity === "customerPrice" ? "customer price" : entity}`}
+      title={`${record?.id ? "Edit" : "New"} ${entity === "variant" ? "packaging variant" : entity === "customerPrice" ? "customer price" : entity}`}
       onClose={onClose}
     >
       <DynamicForm
-        definitions={fields(entity, data)}
+        definitions={fields(entity, data).filter(
+          (f) => !purchasing || f.key !== "openingStock",
+        )}
         initial={prepared}
         onClose={onClose}
         onSubmit={async (values: Row) => {
           if (entity === "product") {
-            values.brandId = values.brandId ? +values.brandId : null;
             values.categoryId = values.categoryId ? +values.categoryId : null;
           }
-          if (entity === "variant" && !values.barcode)
-            values.barcode = `PP-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
-          await run("saveMaster", {
+          const saved = await run("saveMaster", {
             entity,
             values: { ...values, ...(record?.id ? { id: record.id } : {}) },
           });
-          onClose();
+          if (onSaved) onSaved(saved.id, values);
+          else onClose();
         }}
       />
     </Modal>
   );
 }
+// Row-major order of the four-column paint-categories.png sheet.
+const categoryPictures = [
+  "interior emulsion",
+  "exterior paint",
+  "distemper",
+  "enamel paint",
+  "primers & sealers",
+  "wall putty & fillers",
+  "wood stains & varnishes",
+  "waterproofing",
+  "spray paint",
+  "tints & colorants",
+  "thinners & solvents",
+  "brushes, rollers & tools",
+];
+function CategoryPicture({ category }: { category: Row }) {
+  if (category.image)
+    return <img className="category-picture" src={category.image} alt="" />;
+  const index = categoryPictures.indexOf(category.name.trim().toLowerCase());
+  if (index < 0)
+    return (
+      <span className="category-picture" aria-hidden="true">
+        <PaintBucket size={20} />
+      </span>
+    );
+  const column = index % 4;
+  const row = Math.floor(index / 4);
+  return (
+    <span
+      aria-hidden="true"
+      className="category-picture category-sheet"
+      style={{ backgroundPosition: (column * 100) / 3 + "% " + row * 50 + "%" }}
+    />
+  );
+}
+function Categories() {
+  const { data: d, can } = useApp();
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("");
+  const [edit, setEdit] = useState<Row | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const groups = new Map<number, Row[]>();
+  const stock = new Map<number, number>();
+  for (const v of d.variants)
+    stock.set(
+      v.productId,
+      (stock.get(v.productId) ?? 0) + (v.stock?.quantity ?? 0),
+    );
+  for (const p of d.products) {
+    if (!p.categoryId) continue;
+    const group = groups.get(p.categoryId) ?? [];
+    group.push(p);
+    groups.set(p.categoryId, group);
+  }
+  const countStock = (products: Row[]) =>
+    products.reduce((n, p) => n + (stock.get(p.id) ?? 0), 0);
+  const query = search.trim().toLowerCase();
+  const rows: Row[] = d.categories.filter((c: Row) => {
+    const products = groups.get(c.id) ?? [];
+    if (
+      (filter === "empty" && products.length) ||
+      (filter === "used" && !products.length)
+    )
+      return false;
+    return (
+      !query ||
+      [c.name, c.description, ...products.map((p) => p.name)]
+        .join(" ")
+        .toLowerCase()
+        .includes(query)
+    );
+  });
+  const products = rows.flatMap((c) => groups.get(c.id) ?? []);
+  const current = d.categories.find((c: Row) => c.id === selected);
+  const addProduct = (c: Row) => {
+    setSelected(null);
+    setEdit({ entity: "product", record: { categoryId: c.id } });
+  };
+  const editCategory = (record: Row) => setEdit({ entity: "category", record });
+  return (
+    <div className="category-page">
+      <header className="history-banner">
+        <h1>Categories</h1>
+        {can("catalog") && (
+          <Button kind="primary" onClick={() => editCategory({})}>
+            <Plus size={18} />
+            Add category
+          </Button>
+        )}
+      </header>
+      <StoreMetrics
+        cards={[
+          {
+            label: "Categories",
+            value: rows.length.toLocaleString(),
+            icon: Layers,
+          },
+          {
+            label: "Products",
+            value: products.length.toLocaleString(),
+            icon: PaintBucket,
+          },
+          {
+            label: "Stock on hand",
+            value: qty(countStock(products)),
+            icon: Boxes,
+          },
+          {
+            label: "Empty categories",
+            value: rows
+              .filter((c) => !groups.has(c.id))
+              .length.toLocaleString(),
+            icon: Package,
+          },
+        ]}
+      />
+      <section className="category-directory">
+        <div className="history-tools">
+          <h2>
+            <LayoutGrid /> Product categories
+          </h2>
+          <div className="history-controls">
+            <SearchBox
+              value={search}
+              onChange={setSearch}
+              aria-label="Search categories"
+              placeholder="Search categories or products…"
+            />
+            <select
+              aria-label="Category contents"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">All categories</option>
+              <option value="used">With products</option>
+              <option value="empty">Empty categories</option>
+            </select>
+            {(filter || search) && (
+              <button
+                className="link"
+                onClick={() => {
+                  setSearch("");
+                  setFilter("");
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="category-grid">
+          {rows.map((c) => {
+            const group = groups.get(c.id) ?? [];
+            return (
+              <article className="card category-tile" key={c.id}>
+                <button
+                  className="category-open"
+                  onClick={() => setSelected(c.id)}
+                  aria-label={"View " + c.name}
+                >
+                  <CategoryPicture category={c} />
+                  <span>
+                    <strong>{c.name}</strong>
+                    <small>
+                      {group.length}{" "}
+                      {group.length === 1 ? "product" : "products"} ·{" "}
+                      {qty(countStock(group))} in stock
+                    </small>
+                  </span>
+                  <ChevronRight size={17} />
+                </button>
+                {can("catalog") && (
+                  <div className="category-actions">
+                    <button onClick={() => addProduct(c)}>
+                      <Plus size={15} /> Add product
+                    </button>
+                    <button onClick={() => editCategory(c)}>Edit</button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+        {!rows.length && (
+          <Empty
+            icon={Layers}
+            title={
+              d.categories.length
+                ? "No matching categories"
+                : "No categories yet"
+            }
+            text={
+              d.categories.length
+                ? "Try another search or reset the filters."
+                : "Add your first paint category."
+            }
+          />
+        )}
+      </section>
+      {current && (
+        <Modal
+          title={current.name}
+          description={current.description}
+          onClose={() => setSelected(null)}
+        >
+          <Table
+            rows={groups.get(current.id) ?? []}
+            columns={[
+              { key: "name", label: "Product" },
+              {
+                key: "brand",
+                label: "Brand",
+                render: (p: Row) => p.brand?.name || "Unbranded",
+              },
+              {
+                key: "stock",
+                label: "Stock",
+                render: (p: Row) => qty(stock.get(p.id) ?? 0),
+              },
+            ]}
+            empty={{
+              title: "No products yet",
+              text: "Add a product to this category.",
+            }}
+          />
+          {can("catalog") && (
+            <div className="form-actions">
+              <Button kind="primary" onClick={() => addProduct(current)}>
+                <Plus size={16} /> Add product
+              </Button>
+            </div>
+          )}
+        </Modal>
+      )}
+      {edit && <MasterEditor {...edit} onClose={() => setEdit(null)} />}
+    </div>
+  );
+}
+
 function Master({ entity }: any) {
   const { data: d, fmt, can } = useApp(),
     [search, setSearch] = useState(""),
     [edit, setEdit] = useState<Row | null>(null),
     [statement, setStatement] = useState<Row | null>(null);
   const plural: Row = {
-    brand: "brands",
-    category: "categories",
     customer: "customers",
     supplier: "suppliers",
-    user: "users",
   };
   const rows = d[plural[entity]].filter((r: Row) =>
-    `${r.name} ${r.phone || ""} ${r.username || ""}`
-      .toLowerCase()
-      .includes(search.toLowerCase()),
+    `${r.name} ${r.phone || ""}`.toLowerCase().includes(search.toLowerCase()),
   );
   const columns: any[] = [
     {
       key: "name",
-      label: entity === "user" ? "STAFF MEMBER" : "NAME",
+      label: "NAME",
       render: (r: Row) => (
         <div className="cell-with-icon">
           <span className="mini-avatar">
@@ -1545,7 +2032,9 @@ function Master({ entity }: any) {
           </span>
           <div className="cell-title">
             {r.name}
-            <small>{r.phone || r.username || r.description || "—"}</small>
+            {(r.phone || r.description) && (
+              <small>{r.phone || r.description}</small>
+            )}
           </div>
         </div>
       ),
@@ -1555,8 +2044,12 @@ function Master({ entity }: any) {
     columns.push(
       {
         key: "type",
-        label: "TYPE",
-        render: (r: Row) => <Badge>{r.type || "Supplier"}</Badge>,
+        label: entity === "supplier" ? "BRAND" : "TYPE",
+        render: (r: Row) => (
+          <Badge>
+            {entity === "supplier" ? r.brand?.name || "Unassigned" : r.type}
+          </Badge>
+        ),
       },
       {
         key: "balance",
@@ -1571,29 +2064,9 @@ function Master({ entity }: any) {
         render: (r: Row) => fmt(r.creditLimit),
       });
   }
-  if (entity === "user")
-    columns.push(
-      {
-        key: "role",
-        label: "ROLE",
-        render: (r: Row) => <Badge>{r.role.name}</Badge>,
-      },
-      {
-        key: "active",
-        label: "STATUS",
-        render: (r: Row) => (
-          <Badge tone={r.active ? "" : "muted"}>
-            {r.active ? "Active" : "Inactive"}
-          </Badge>
-        ),
-      },
-    );
-  const allowed =
-    entity === "user"
-      ? can("users")
-      : ["customer", "supplier"].includes(entity)
-        ? can("parties")
-        : can("catalog");
+  const allowed = ["customer", "supplier"].includes(entity)
+    ? can("parties")
+    : can("catalog");
   return (
     <>
       <div className="page-toolbar">
@@ -1637,17 +2110,6 @@ function Master({ entity }: any) {
           }}
         />
       </div>
-      {entity === "user" && (
-        <div className="info-banner">
-          <ShieldCheck size={20} />
-          <p>
-            Admins have full access. Managers manage operations and reports.
-            Cashiers create sales, manage customers, and collect customer
-            payments. Discounts and stock overrides require manager or admin
-            access.
-          </p>
-        </div>
-      )}
       {edit && (
         <MasterEditor
           entity={entity}
@@ -1687,6 +2149,12 @@ function Statement({ kind, party, onClose }: any) {
       reference: i.number,
       debit: i.total,
       credit: 0,
+    })),
+    ...party.loans.map((entry: Row) => ({
+      createdAt: entry.createdAt,
+      reference: [entry.reference, entry.note].filter(Boolean).join(" · "),
+      debit: Math.max(0, entry.amount),
+      credit: Math.max(0, -entry.amount),
     })),
     ...party.payments.map((p: Row) => ({
       createdAt: p.createdAt,
@@ -1761,195 +2229,377 @@ function Statement({ kind, party, onClose }: any) {
     </Modal>
   );
 }
+function matchesProduct(product: Row, query: string, pack = "") {
+  const text = [product.name, product.brand?.name, pack]
+    .join(" ")
+    .toLowerCase();
+  return query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word));
+}
+function StoreMetrics({
+  cards,
+}: {
+  cards: { label: string; value: string; icon: typeof Package }[];
+}) {
+  return (
+    <div className="history-metrics">
+      {cards.map(({ icon: Icon, label, value }) => (
+        <div className="card" key={label}>
+          <span>
+            <Icon />
+          </span>
+          <div>
+            {label}
+            <strong className={value.length > 13 ? "long-value" : ""}>
+              {value}
+            </strong>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Catalog() {
   const { data: d, fmt, can, globalSearch, setGlobalSearch } = useApp();
-  const [tab, setTab] = useState("products"),
-    [brand, setBrand] = useState(""),
-    [edit, setEdit] = useState<Row | null>(null),
-    [barcode, setBarcode] = useState<Row | null>(null);
-  const query = globalSearch.toLowerCase();
-  const matches = (p: Row) =>
-    `${p.name} ${p.sku} ${d.variants
-      .filter((v: Row) => v.productId === p.id)
-      .flatMap((v: Row) => v.barcodes.map((b: Row) => b.code))
-      .join(" ")}`
-      .toLowerCase()
-      .includes(query) &&
+  const [packaging, setPackaging] = useState(false);
+  const [category, setCategory] = useState("");
+  const [brand, setBrand] = useState("");
+  const [filter, setFilter] = useState("");
+  const [productId, setProductId] = useState<number | null>(null);
+  const [edit, setEdit] = useState<Row | null>(null);
+  const packages = new Map<number, Row[]>();
+  const enabled = (v: Row) => v.active && v.product.active;
+  const stock = (v: Row) => v.stock?.quantity ?? 0;
+  const low = (v: Row) => enabled(v) && stock(v) <= v.minimum;
+  for (const v of d.variants) {
+    const group = packages.get(v.productId) || [];
+    group.push(v);
+    packages.set(v.productId, group);
+  }
+  const packs = (p: Row) => packages.get(p.id) || [];
+  const matches = (p: Row, pack: string) =>
+    matchesProduct(p, globalSearch, pack) &&
+    (!category || p.categoryId === +category) &&
     (!brand || p.brandId === +brand);
-  const rows =
-    tab === "products"
-      ? d.products.filter(matches)
-      : d.variants.filter((v: Row) => matches(v.product));
-  return (
-    <>
-      <div className="page-toolbar">
-        <div className="tabs">
-          <button
-            className={tab === "products" ? "selected" : ""}
-            onClick={() => setTab("products")}
-          >
-            Products <span>{d.products.length}</span>
-          </button>
-          <button
-            className={tab === "variants" ? "selected" : ""}
-            onClick={() => setTab("variants")}
-          >
-            Packaging variants <span>{d.variants.length}</span>
-          </button>
+  const matchesStock = (v: Row) =>
+    filter === "low"
+      ? low(v)
+      : filter === "out"
+        ? enabled(v) && stock(v) <= 0
+        : true;
+  const activeFilter = (active: boolean) =>
+    filter === "archived" ? !active : filter === "active" ? active : true;
+  const products: Row[] = d.products.filter(
+    (p: Row) =>
+      matches(
+        p,
+        packs(p)
+          .map((v) => v.packageSize)
+          .join(" "),
+      ) &&
+      activeFilter(p.active) &&
+      (!["low", "out"].includes(filter) || packs(p).some(matchesStock)),
+  );
+  const variants: Row[] = d.variants.filter(
+    (v: Row) =>
+      (!productId || productId === v.productId) &&
+      matches(v.product, v.packageSize) &&
+      matchesStock(v) &&
+      activeFilter(enabled(v)),
+  );
+  const selected = d.products.find((p: Row) => p.id === productId);
+  const filtered = Boolean(
+    globalSearch || category || brand || filter || productId,
+  );
+  function reset() {
+    setGlobalSearch("");
+    setCategory("");
+    setBrand("");
+    setFilter("");
+    setProductId(null);
+  }
+  function changeTab(next: boolean) {
+    setPackaging(next);
+    setProductId(null);
+  }
+  const rows = packaging ? variants : products;
+  const counted = packaging ? variants : products.flatMap(packs);
+  const cards = [
+    {
+      label: "Products",
+      value: (packaging
+        ? new Set(variants.map((v) => v.productId)).size
+        : products.length
+      ).toLocaleString(),
+      icon: PaintBucket,
+    },
+    {
+      label: "Packaging variants",
+      value: counted.length.toLocaleString(),
+      icon: Package,
+    },
+    {
+      label: "Stock on hand",
+      value: qty(counted.reduce((n, v) => n + stock(v), 0)),
+      icon: Boxes,
+    },
+    {
+      label: "At or below minimum",
+      value: counted.filter(low).length.toLocaleString(),
+      icon: AlertTriangle,
+    },
+  ];
+  function productCell(p: Row, caption: string) {
+    return (
+      <div className="cell-with-icon catalog-product">
+        {p.image ? (
+          <img className="product-thumb" alt="" src={p.image} />
+        ) : (
+          <span className="product-icon">
+            <PaintBucket size={21} />
+          </span>
+        )}
+        <div>
+          <b>{p.name}</b>
+          {caption && <small>{caption}</small>}
         </div>
-        <span className="toolbar-spacer" />
+      </div>
+    );
+  }
+  function state(active: boolean, v?: Row) {
+    const label = !active
+      ? "Archived"
+      : v && stock(v) <= 0
+        ? "Out of stock"
+        : v && low(v)
+          ? "Low stock"
+          : "Active";
+    return (
+      <span
+        className={
+          "payment-state " +
+          (!active
+            ? "Returned"
+            : label === "Out of stock"
+              ? "Unpaid"
+              : label === "Low stock"
+                ? "Partial"
+                : "")
+        }
+      >
+        {label}
+      </span>
+    );
+  }
+  return (
+    <div className="catalog-page">
+      <header className="history-banner">
+        <h1>Products</h1>
         {can("catalog") && (
           <Button
             kind="primary"
             onClick={() =>
               setEdit({
-                entity: tab === "products" ? "product" : "variant",
-                record: {},
+                entity: packaging ? "variant" : "product",
+                record: packaging && productId ? { productId } : {},
               })
             }
           >
-            <Plus size={17} />
-            {tab === "products" ? "Add product" : "Add packaging"}
+            <Plus size={18} />
+            {packaging ? "Add packaging" : "Add product"}
           </Button>
         )}
-      </div>
-      <Section
-        title={tab === "products" ? "Product catalog" : "Packaging & pricing"}
-        subtitle="Independent prices, barcodes, and stock for every package"
-        action={
-          <span className="filter-row">
-            <SearchBox
-              value={globalSearch}
-              onChange={setGlobalSearch}
-              placeholder="Search products…"
-            />
-            <select
-              className="compact"
-              value={brand}
-              onChange={(e) => setBrand(e.target.value)}
+      </header>
+      <StoreMetrics cards={cards} />
+      <section className="history-list card">
+        <div className="catalog-tabs">
+          <button aria-pressed={!packaging} onClick={() => changeTab(false)}>
+            <PaintBucket size={18} />
+            Products <span>{d.products.length}</span>
+          </button>
+          <button aria-pressed={packaging} onClick={() => changeTab(true)}>
+            <Package size={18} />
+            Packaging variants <span>{d.variants.length}</span>
+          </button>
+          {selected && (
+            <button
+              className="catalog-chip"
+              onClick={() => setProductId(null)}
+              title="Show all packages"
             >
-              <option value="">All brands</option>
-              {d.brands.map((b: Row) => (
-                <option value={b.id} key={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          </span>
-        }
-      >
+              {selected.name}
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        <div className="history-controls catalog-filters">
+          <SearchBox
+            value={globalSearch}
+            onChange={setGlobalSearch}
+            aria-label="Search catalog"
+            placeholder="Product, brand or package size…"
+          />
+          <select
+            aria-label="Filter by category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            <option value="">All categories</option>
+            {d.categories.map((c: Row) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by brand"
+            value={brand}
+            onChange={(e) => setBrand(e.target.value)}
+          >
+            <option value="">All brands</option>
+            {d.brands.map((b: Row) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by status"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="">All statuses</option>
+            <option value="active">Active</option>
+            <option value="low">At or below minimum</option>
+            <option value="out">Out of stock</option>
+            <option value="archived">Archived</option>
+          </select>
+          {filtered && (
+            <button className="link" onClick={reset}>
+              Reset
+            </button>
+          )}
+        </div>
         <Table
+          key={JSON.stringify([
+            packaging,
+            globalSearch,
+            brand,
+            category,
+            filter,
+            productId,
+          ])}
           rows={rows}
           columns={
-            tab === "products"
+            packaging
               ? [
                   {
                     key: "name",
-                    label: "PRODUCT",
-                    render: (p: Row) => (
-                      <div className="cell-with-icon">
-                        {p.image ? (
-                          <img className="product-thumb" src={p.image} />
-                        ) : (
-                          <span className="product-icon">
-                            <PaintBucket size={22} />
-                          </span>
-                        )}
-                        <div className="cell-title">
-                          {p.name}
-                          <small>{p.sku}</small>
-                        </div>
-                      </div>
-                    ),
-                  },
-                  {
-                    key: "brand",
-                    label: "BRAND",
-                    render: (p: Row) => p.brand?.name || "Unbranded",
-                  },
-                  {
-                    key: "category",
-                    label: "CATEGORY",
-                    render: (p: Row) => p.category?.name || "Uncategorized",
-                  },
-                  {
-                    key: "packages",
-                    label: "PACKAGING",
-                    render: (p: Row) =>
-                      `${d.variants.filter((v: Row) => v.productId === p.id).length} variants`,
-                  },
-                  {
-                    key: "active",
-                    label: "STATUS",
-                    render: (p: Row) => (
-                      <Badge tone={p.active ? "" : "muted"}>
-                        {p.active ? "Active" : "Archived"}
-                      </Badge>
-                    ),
-                  },
-                ]
-              : [
-                  {
-                    key: "name",
-                    label: "PRODUCT / PACKAGE",
-                    render: (v: Row) => (
-                      <div className="cell-title">
-                        {v.product.name}
-                        <small>
-                          {v.packageSize} · {v.unit.symbol}
-                        </small>
-                      </div>
-                    ),
-                  },
-                  {
-                    key: "barcode",
-                    label: "BARCODE",
-                    render: (v: Row) => (
-                      <button
-                        className="link mono"
-                        onClick={async () =>
-                          setBarcode({
-                            code: v.barcodes[0]?.code,
-                            image: await call("barcode", {
-                              code: v.barcodes[0]?.code,
-                            }),
-                          })
-                        }
-                      >
-                        {v.barcodes[0]?.code || "—"}
-                      </button>
-                    ),
+                    label: "Product / package",
+                    render: (v: Row) =>
+                      productCell(
+                        v.product,
+                        v.packageSize + " · " + v.unit.symbol,
+                      ),
                   },
                   ...(can("profit")
                     ? [
                         {
                           key: "cost",
-                          label: "COST",
+                          label: "Cost",
+                          className: "mono",
                           render: (v: Row) => fmt(v.cost),
                         },
                       ]
                     : []),
                   {
                     key: "retail",
-                    label: "RETAIL",
-                    render: (v: Row) => fmt(v.retail),
+                    label: "Retail",
+                    className: "mono",
+                    render: (v: Row) => <b>{fmt(v.retail)}</b>,
                   },
                   {
                     key: "wholesale",
-                    label: "WHOLESALE",
+                    label: "Wholesale",
+                    className: "mono",
                     render: (v: Row) => fmt(v.wholesale),
                   },
                   {
                     key: "stock",
-                    label: "STOCK",
-                    render: (v: Row) => qty(v.stock?.quantity || 0),
+                    label: "Stock",
+                    className: "mono",
+                    render: (v: Row) => qty(stock(v)),
                   },
                   {
                     key: "active",
-                    label: "STATUS",
-                    render: (v: Row) => (
-                      <Badge>{v.active ? "Active" : "Archived"}</Badge>
-                    ),
+                    label: "Status",
+                    render: (v: Row) => state(enabled(v), v),
+                  },
+                ]
+              : [
+                  {
+                    key: "name",
+                    label: "Product",
+                    render: (p: Row) => productCell(p, p.description),
+                  },
+                  {
+                    key: "brand",
+                    label: "Brand",
+                    render: (p: Row) => p.brand?.name || "Unbranded",
+                  },
+                  {
+                    key: "category",
+                    label: "Category",
+                    render: (p: Row) => {
+                      const c = d.categories.find(
+                        (item: Row) => item.id === p.categoryId,
+                      );
+                      return c ? (
+                        <div className="cell-with-icon">
+                          <CategoryPicture category={c} />
+                          {c.name}
+                        </div>
+                      ) : (
+                        "Uncategorized"
+                      );
+                    },
+                  },
+                  {
+                    key: "packages",
+                    label: "Packaging",
+                    render: (p: Row) =>
+                      packs(p).length ? (
+                        <button
+                          className="package-link"
+                          onClick={() => {
+                            reset();
+                            setPackaging(true);
+                            setProductId(p.id);
+                          }}
+                        >
+                          {packs(p).length}{" "}
+                          {packs(p).length === 1 ? "size" : "sizes"}
+                          <ChevronRight size={14} />
+                        </button>
+                      ) : (
+                        "—"
+                      ),
+                  },
+                  {
+                    key: "stock",
+                    label: "Stock",
+                    className: "mono",
+                    render: (p: Row) =>
+                      qty(packs(p).reduce((n, v) => n + stock(v), 0)),
+                  },
+                  {
+                    key: "active",
+                    label: "Status",
+                    render: (p: Row) => state(p.active),
                   },
                 ]
           }
@@ -1957,7 +2607,7 @@ function Catalog() {
             can("catalog")
               ? (r: Row) => (
                   <>
-                    {tab === "products" && (
+                    {!packaging && (
                       <Button
                         kind="text"
                         onClick={() =>
@@ -1967,6 +2617,7 @@ function Catalog() {
                           })
                         }
                       >
+                        <Plus size={14} />
                         Add package
                       </Button>
                     )}
@@ -1974,7 +2625,7 @@ function Catalog() {
                       kind="small"
                       onClick={() =>
                         setEdit({
-                          entity: tab === "products" ? "product" : "variant",
+                          entity: packaging ? "variant" : "product",
                           record: r,
                         })
                       }
@@ -1986,29 +2637,22 @@ function Catalog() {
               : undefined
           }
           empty={{
-            title: "Build your paint catalog",
-            text: "Start with brands and categories, then add products and packaging.",
+            icon: packaging ? Package : PaintBucket,
+            title: filtered
+              ? "No matching records"
+              : packaging
+                ? "No packaging yet"
+                : "Build your paint catalog",
+            text: filtered
+              ? "Try another search or reset your filters."
+              : packaging
+                ? "Add a package size and its prices."
+                : "Add a product and its packaging sizes.",
           }}
         />
-      </Section>
+      </section>
       {edit && <MasterEditor {...edit} onClose={() => setEdit(null)} />}
-      {barcode && (
-        <Modal title="Barcode label" onClose={() => setBarcode(null)}>
-          <div className="barcode-preview">
-            <img src={barcode.image} alt={barcode.code} />
-            <p>Code 128 · {barcode.code}</p>
-            <a
-              className="btn primary"
-              href={barcode.image}
-              download={`${barcode.code}.png`}
-            >
-              <Download size={16} />
-              Save barcode label
-            </a>
-          </div>
-        </Modal>
-      )}
-    </>
+    </div>
   );
 }
 
@@ -2080,7 +2724,102 @@ function VariantSelect({
     </select>
   );
 }
-function Lines({ items, setItems, pricing = false, materials = false }: any) {
+function PurchaseProduct({ value, onChange, ...props }: any) {
+  const { data: d } = useApp();
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const choices = d.variants.filter(
+    (v: Row) =>
+      v.active &&
+      v.product.active &&
+      matchesProduct(v.product, query, v.packageSize),
+  );
+  const selected = d.variants.find((v: Row) => v.id === value);
+  const label = (v: Row) =>
+    [v.product.name, v.product.brand?.name, v.packageSize]
+      .filter(Boolean)
+      .join(" · ");
+  function choose(v: Row) {
+    onChange(v.id);
+    setQuery("");
+    setOpen(false);
+  }
+  return (
+    <div className="purchase-product">
+      <input
+        {...props}
+        required
+        autoComplete="off"
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={props.id + "-list"}
+        placeholder="Type a product name…"
+        value={selected ? label(selected) : query}
+        onFocus={(e) => {
+          e.target.select();
+          setOpen(true);
+        }}
+        onClick={() => setOpen(true)}
+        onBlur={() => {
+          setOpen(false);
+          if (!selected) setQuery("");
+        }}
+        onChange={(e) => {
+          if (value) onChange("");
+          setQuery(e.target.value);
+          setCursor(0);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (open && choices[cursor] && (!selected || query))
+              choose(choices[cursor]);
+            else setOpen(false);
+          } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+            const next = Math.max(
+              0,
+              Math.min(
+                choices.length - 1,
+                cursor + (e.key === "ArrowDown" ? 1 : -1),
+              ),
+            );
+            setCursor(next);
+            document
+              .getElementById(props.id + "-choice-" + next)
+              ?.scrollIntoView({ block: "nearest" });
+          }
+        }}
+      />
+      {open && (
+        <div
+          role="listbox"
+          id={props.id + "-list"}
+          className="purchase-options"
+        >
+          {choices.map((v: Row, i: number) => (
+            <div
+              role="option"
+              id={props.id + "-choice-" + i}
+              key={v.id}
+              aria-selected={i === cursor}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(v)}
+            >
+              {label(v)} · {qty(v.stock?.quantity)} in stock
+            </div>
+          ))}
+          {!choices.length && <div>No matching product</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+function Lines({ items, setItems, pricing = false }: any) {
   const { data: d } = useApp();
   const update = (index: number, key: string, value: any) =>
     setItems(
@@ -2091,14 +2830,19 @@ function Lines({ items, setItems, pricing = false, materials = false }: any) {
   return (
     <div className="line-editor">
       <div className="line-editor-head">
-        <b>{materials ? "Formula materials" : "Products & quantities"}</b>
+        <b>Products &amp; quantities</b>
         <Button
           kind="small"
           type="button"
           onClick={() =>
             setItems([
               ...items,
-              { variantId: "", quantity: 1, price: 0, kind: "TINT" },
+              {
+                lineKey: crypto.randomUUID(),
+                variantId: "",
+                quantity: 1,
+                price: 0,
+              },
             ])
           }
         >
@@ -2107,11 +2851,11 @@ function Lines({ items, setItems, pricing = false, materials = false }: any) {
         </Button>
       </div>
       {items.map((item: Row, index: number) => (
-        <div className="line-item" key={index}>
-          <Field label={materials ? "Material" : "Product"}>
-            <VariantSelect
+        <div className="line-item" key={item.lineKey ?? index}>
+          <Field label="Product">
+            <PurchaseProduct
               value={item.variantId}
-              onChange={(v: number) => {
+              onChange={(v: number | "") => {
                 const variant = d.variants.find((i: Row) => i.id === v);
                 setItems(
                   items.map((i: Row, n: number) =>
@@ -2149,17 +2893,6 @@ function Lines({ items, setItems, pricing = false, materials = false }: any) {
               />
             </Field>
           )}
-          {materials && (
-            <Field label="Role">
-              <select
-                value={item.kind}
-                onChange={(e) => update(index, "kind", e.target.value)}
-              >
-                <option value="BASE">Base paint</option>
-                <option value="TINT">Tint</option>
-              </select>
-            </Field>
-          )}
           <button
             className="icon-btn danger"
             type="button"
@@ -2175,9 +2908,438 @@ function Lines({ items, setItems, pricing = false, materials = false }: any) {
     </div>
   );
 }
+function sellingPrice(
+  data: Row,
+  variant: Row,
+  customerId: number,
+  mode: string,
+) {
+  return (
+    data.prices.find(
+      (p: Row) => p.customerId === customerId && p.variantId === variant.id,
+    )?.price ?? (mode === "Wholesale" ? variant.wholesale : variant.retail)
+  );
+}
+
+function SettleBalance({ party, customer, onClose }: any) {
+  const { data: d, fmt, busy, run } = useApp();
+  const partyKey = customer ? "customerId" : "supplierId";
+  const invoiceKey = customer ? "saleId" : "purchaseId";
+  const bills = (customer ? d.sales : d.purchases).filter(
+    (bill: Row) =>
+      bill[partyKey] === party.id &&
+      (customer || bill.status === "RECEIVED") &&
+      bill.outstanding > 0,
+  );
+  const opening =
+    party.openingBalance -
+    sum(
+      party.payments.filter((p: Row) => !p[invoiceKey]),
+      "amount",
+    );
+  const balances: Row[] =
+    opening > 0
+      ? [...bills, { id: 0, number: "Opening balance", outstanding: opening }]
+      : bills;
+  if (party.loanBalance > 0)
+    balances.push({
+      loan: true,
+      number: "Cash loan",
+      outstanding: party.loanBalance,
+    });
+  const [balanceId, setBalanceId] = useState(() =>
+    String(balances[0]?.id ?? "loan"),
+  );
+  const [payment, setPayment] = useState<Row>({
+    amount: "",
+    method: "Cash",
+    accountId: d.accounts[0]?.id,
+  });
+  const selected = balances.find((b) => String(b.id ?? "loan") === balanceId);
+  if (!selected)
+    return (
+      <Modal title="Balance updated" onClose={onClose}>
+        <p>This balance is no longer outstanding.</p>
+      </Modal>
+    );
+  return (
+    <Modal
+      title={customer ? "Collect payment" : "Pay supplier"}
+      description={party.name}
+      onClose={onClose}
+    >
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await run(
+              selected.loan ? "loan" : "payment",
+              {
+                repayment: true,
+                kind: customer ? "customer" : "supplier",
+                partyId: party.id,
+                invoiceId: selected.id || undefined,
+                ...payment,
+              },
+              "Payment recorded",
+            );
+            onClose();
+          } catch {}
+        }}
+      >
+        <Field label="Apply to">
+          <select
+            value={balanceId}
+            onChange={(e) => {
+              setBalanceId(e.target.value);
+              setPayment({ ...payment, amount: "" });
+            }}
+          >
+            {balances.map((b) => (
+              <option value={b.id ?? "loan"} key={b.id ?? "loan"}>
+                {b.number} · {fmt(b.outstanding)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <AccountFields values={payment} setValues={setPayment} />
+        <Field label="Payment amount">
+          <input
+            type="number"
+            required
+            min="0.01"
+            step="0.01"
+            max={selected.outstanding / 100}
+            value={payment.amount}
+            onChange={(e) => setPayment({ ...payment, amount: e.target.value })}
+          />
+        </Field>
+        <div className="form-actions">
+          <Button type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button kind="primary" disabled={busy}>
+            Record payment
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function LoanForm({
+  customer,
+  onClose,
+}: {
+  customer: boolean;
+  onClose: () => void;
+}) {
+  const { data: d, run, busy } = useApp();
+  const [partyId, setParty] = useState("");
+  const [payment, setPayment] = useState<Row>({
+    amount: "",
+    method: "Cash",
+    accountId: d.accounts[0]?.id,
+  });
+  const [note, setNote] = useState("");
+  const label = customer ? "Lend to customer" : "Borrow from supplier";
+  return (
+    <Modal title={label} onClose={onClose}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await run(
+              "loan",
+              {
+                ...payment,
+                partyId,
+                kind: customer ? "customer" : "supplier",
+                repayment: false,
+                note,
+              },
+              "Cash loan recorded",
+            );
+            onClose();
+          } catch {}
+        }}
+      >
+        <div className="form-grid">
+          <Field label={customer ? "Customer" : "Supplier"}>
+            <select
+              required
+              value={partyId}
+              onChange={(e) => setParty(e.target.value)}
+            >
+              <option value="">
+                Select {customer ? "customer" : "supplier"}
+              </option>
+              {(customer ? d.customers : d.suppliers).map((p: Row) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} {p.phone}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Loan amount">
+            <input
+              type="number"
+              required
+              min=".01"
+              step=".01"
+              value={payment.amount}
+              onChange={(e) =>
+                setPayment({ ...payment, amount: e.target.value })
+              }
+            />
+          </Field>
+        </div>
+        <AccountFields values={payment} setValues={setPayment} />
+        <Field label="Note">
+          <input value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <div className="form-actions">
+          <Button type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button kind="primary" disabled={busy}>
+            Record loan
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function UdhaarAndLoans() {
+  const { data: d, can, fmt, setPage } = useApp();
+  const [customer, setCustomer] = useState(true);
+  const [search, setSearch] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [detailId, setDetailId] = useState<number | null>(null);
+  const [statementId, setStatementId] = useState<number | null>(null);
+  const [filter, setFilter] = useState("due");
+  const parties: Row[] = customer ? d.customers : d.suppliers;
+  const kind = customer ? "customer" : "supplier";
+  const detail = parties.find((p) => p.id === detailId);
+  const statement = parties.find((p) => p.id === statementId);
+  const rows = parties
+    .filter((p) => {
+      if (
+        (filter === "due" && p.balance <= 0) ||
+        (filter === "settled" && p.balance !== 0) ||
+        (filter === "loans" && p.loanBalance <= 0) ||
+        (filter === "bills" && p.balance - p.loanBalance <= 0)
+      )
+        return false;
+      return [p.name, p.phone]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.trim().toLowerCase());
+    })
+    .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
+  const total = sum(rows, "balance");
+  const loanTotal = sum(rows, "loanBalance");
+  function reset() {
+    setSearch("");
+    setFilter("due");
+  }
+  function switchKind(next: boolean) {
+    setCustomer(next);
+    reset();
+  }
+  return (
+    <div className="udhaar-page">
+      <header className="history-banner">
+        <h1>Udhaar &amp; Loans</h1>
+        {can("accounts") && (
+          <Button
+            kind="primary"
+            onClick={() =>
+              parties.length
+                ? setCreating(true)
+                : setPage(customer ? "Customers" : "Suppliers")
+            }
+          >
+            <Plus size={17} />
+            {parties.length
+              ? customer
+                ? "Lend to customer"
+                : "Borrow from supplier"
+              : "Add " + kind + " first"}
+          </Button>
+        )}
+      </header>
+      <StoreMetrics
+        cards={[
+          {
+            label: customer ? "Customers" : "Suppliers",
+            value: rows.length.toLocaleString(),
+            icon: customer ? Users : Truck,
+          },
+          { label: "Udhaar", value: fmt(total - loanTotal), icon: Receipt },
+          { label: "Cash loans", value: fmt(loanTotal), icon: Wallet },
+          {
+            label: customer ? "Total to collect" : "Total to pay",
+            value: fmt(total),
+            icon: customer ? ArrowDownLeft : ArrowUpRight,
+          },
+        ]}
+      />
+      <section className="history-list card">
+        <div className="catalog-tabs">
+          <button aria-pressed={customer} onClick={() => switchKind(true)}>
+            <Users size={18} />
+            Customer Udhaar
+          </button>
+          {can("purchase") && (
+            <button aria-pressed={!customer} onClick={() => switchKind(false)}>
+              <Truck size={18} />
+              Supplier Udhaar
+            </button>
+          )}
+        </div>
+        <div className="history-tools">
+          <h2>
+            <BookOpen />
+            {customer ? "Customer balances" : "Supplier balances"}
+          </h2>
+          <div className="history-controls">
+            <SearchBox
+              value={search}
+              onChange={setSearch}
+              aria-label="Search balances"
+              placeholder="Search by name or phone…"
+            />
+            <select
+              aria-label="Balance filter"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="due">Outstanding</option>
+              <option value="all">All balances</option>
+              <option value="bills">With udhaar</option>
+              <option value="loans">With cash loans</option>
+              <option value="settled">Settled</option>
+            </select>
+            {(search || filter !== "due") && (
+              <button className="link" onClick={reset}>
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+        <Table
+          key={JSON.stringify([kind, filter, search])}
+          rows={rows}
+          columns={[
+            {
+              key: "name",
+              label: customer ? "CUSTOMER" : "SUPPLIER",
+              render: (p: Row) => (
+                <div className="cell-with-icon">
+                  <span className="mini-avatar">
+                    {p.name.slice(0, 2).toUpperCase()}
+                  </span>
+                  <div>
+                    <b>{p.name}</b>
+                    {p.phone && <small>{p.phone}</small>}
+                  </div>
+                </div>
+              ),
+            },
+            {
+              key: "udhaar",
+              className: "mono",
+              label: "UDHAAR",
+              render: (p: Row) => fmt(p.balance - p.loanBalance),
+            },
+            {
+              key: "loanBalance",
+              className: "mono",
+              label: "CASH LOAN",
+              render: (p: Row) => fmt(p.loanBalance),
+            },
+            {
+              key: "balance",
+              className: "mono balance-value",
+              label: customer ? "TO COLLECT" : "TO PAY",
+              render: (p: Row) => <strong>{fmt(p.balance)}</strong>,
+            },
+            {
+              key: "status",
+              label: "Status",
+              render: (p: Row) =>
+                p.balance > 0 ? (
+                  <span className="payment-state Partial">Outstanding</span>
+                ) : (
+                  <span className="payment-state">
+                    {p.balance === 0 ? "Settled" : "Credit"}
+                  </span>
+                ),
+            },
+          ]}
+          actions={(p: Row) => (
+            <>
+              <Button kind="text" onClick={() => setStatementId(p.id)}>
+                Statement
+              </Button>
+              {can("payment") && p.balance > 0 && (
+                <Button kind="primary" onClick={() => setDetailId(p.id)}>
+                  {customer ? "Collect" : "Pay"}
+                </Button>
+              )}
+            </>
+          )}
+          empty={{
+            icon: BookOpen,
+            title:
+              search || filter !== "due"
+                ? "No matching balances"
+                : "No outstanding balances",
+            text:
+              search || filter !== "due"
+                ? "Try another search or reset the filters."
+                : customer
+                  ? "Credit sales and cash lent to customers appear here."
+                  : "Unpaid purchases and cash borrowed from suppliers appear here.",
+          }}
+        />
+      </section>
+      {creating && (
+        <LoanForm customer={customer} onClose={() => setCreating(false)} />
+      )}
+      {detail && (
+        <SettleBalance
+          party={detail}
+          customer={customer}
+          onClose={() => setDetailId(null)}
+        />
+      )}
+      {statement && (
+        <Statement
+          party={statement}
+          kind={kind}
+          onClose={() => setStatementId(null)}
+        />
+      )}
+    </div>
+  );
+}
 function POS() {
-  const { data: d, fmt, can, run, busy } = useApp();
-  const [search, setSearch] = useState(""),
+  const {
+    data: d,
+    fmt,
+    can,
+    run,
+    busy,
+    setPage,
+    globalSearch: search,
+    setGlobalSearch: setSearch,
+  } = useApp();
+  const [addingCustomer, setAddingCustomer] = useState(false);
+  const [paying, setPaying] = useState(false),
+    [percent, setPercent] = useState(true),
     [category, setCategory] = useState(""),
     [items, setItems] = useState<Row[]>([]),
     [customerId, setCustomer] = useState(""),
@@ -2189,10 +3351,15 @@ function POS() {
       accountId: d.accounts[0]?.id,
     }),
     [invoice, setInvoice] = useState<number | null>(null);
-  const getPrice = (v: Row) =>
-    d.prices.find(
-      (p: Row) => p.customerId === +customerId && p.variantId === v.id,
-    )?.price ?? (mode === "Wholesale" ? v.wholesale : v.retail);
+  const getPrice = (v: Row | undefined) =>
+    v ? sellingPrice(d, v, +customerId, mode) : 0;
+  const unavailable = items.some(
+    (item) =>
+      !d.variants.some(
+        (v: Row) => v.id === item.variantId && v.active && v.product.active,
+      ),
+  );
+  const { notify } = useApp();
   const subtotal = items.reduce(
       (s, i) =>
         s +
@@ -2202,7 +3369,34 @@ function POS() {
         ),
       0,
     ),
-    total = Math.max(0, subtotal - Math.round(+discount * 100));
+    discountCents = Math.round(
+      percent ? (subtotal * +discount) / 100 : +discount * 100,
+    ),
+    total = Math.max(0, subtotal - discountCents);
+  const lastSubtotal = useRef(subtotal);
+  useEffect(() => {
+    if (paying && (unavailable || lastSubtotal.current !== subtotal)) {
+      setPaying(false);
+      setPayment((p) => ({ ...p, amount: 0 }));
+      notify("The store updated this cart. Review it before payment.");
+    }
+    lastSubtotal.current = subtotal;
+  }, [subtotal, paying, unavailable, notify]);
+  const invalid =
+    unavailable ||
+    !items.length ||
+    busy ||
+    +discount < 0 ||
+    discountCents > subtotal ||
+    (percent && +discount > 100) ||
+    items.some((i) => !(+i.quantity > 0));
+  function clearCart() {
+    setItems([]);
+    setDiscount("0");
+    setPayment({ amount: 0, method: "Cash", accountId: d.accounts[0]?.id });
+    setCustomer("");
+    setMode("Retail");
+  }
   const add = (v: Row) => {
     const exists = items.find((i) => i.variantId === v.id);
     setItems(
@@ -2214,31 +3408,70 @@ function POS() {
     );
     setSearch("");
   };
+  function beginPayment() {
+    setPayment((p) => ({ ...p, amount: total / 100 }));
+    setPaying(true);
+  }
+  const paid = Math.round(+payment.amount * 100);
+  const due = total - paid;
+  const customer = d.customers.find((c: Row) => c.id === +customerId);
+  const paymentError =
+    payment.amount === "" || !Number.isFinite(paid) || paid < 0 || due < 0
+      ? "Enter a payment between zero and the total."
+      : due > 0 && !customer
+        ? "Select a registered customer before selling on Udhaar."
+        : due > 0 &&
+            customer?.creditLimit !== undefined &&
+            due + customer.balance > customer.creditLimit
+          ? "This exceeds the customer’s credit limit. Increase the payment or review the limit in Customers."
+          : "";
   const checkout = async () => {
-    if (!items.length || busy) return;
+    if (invalid || !paying || paymentError || addingCustomer) return;
     try {
       const result = await run(
         "sale",
         {
           customerId: customerId ? +customerId : undefined,
           mode,
-          discount: +discount,
+          expectedSubtotal: subtotal,
+          discount: discountCents / 100,
           payment,
           items,
         },
         "Sale completed",
       );
-      setItems([]);
-      setDiscount("0");
-      setPayment({ ...payment, amount: 0 });
+      clearCart();
+      setPaying(false);
       setInvoice(result.id);
+      if (d.settings.autoPrint === "true" && d.settings.printerName) {
+        try {
+          await call("print", {
+            id: result.id,
+            format: d.settings.paperSize || "A5",
+            operation: "print",
+          });
+          notify("Sale saved and sent to printer");
+        } catch (e: any) {
+          notify("Sale saved. Print again from the invoice. " + e.message);
+        }
+      }
     } catch {}
   };
   const checkRef = useRef(checkout);
-  checkRef.current = checkout;
+  checkRef.current = async () => {
+    if (
+      invalid ||
+      invoice ||
+      document.querySelector('[role="alertdialog"],.overlay .error')
+    )
+      return;
+    if (addingCustomer) return;
+    if (paying) await checkout();
+    else beginPayment();
+  };
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
-      if (e.key === "F9") {
+      if (e.key === "F9" && !e.repeat) {
         e.preventDefault();
         checkRef.current();
       }
@@ -2246,14 +3479,19 @@ function POS() {
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
   }, []);
-  const rows = d.variants.filter(
+  const activeVariants = d.variants.filter(
+    (v: Row) => v.active && v.product.active,
+  );
+  const categoryIds = new Set(
+    activeVariants.map((v: Row) => v.product.categoryId),
+  );
+  const visibleCategories = d.categories.filter((c: Row) =>
+    categoryIds.has(c.id),
+  );
+  const rows = activeVariants.filter(
     (v: Row) =>
-      v.active &&
-      v.product.active &&
       (!category || v.product.categoryId === +category) &&
-      `${v.product.name} ${v.product.sku} ${v.packageSize} ${v.barcodes.map((b: Row) => b.code).join(" ")}`
-        .toLowerCase()
-        .includes(search.toLowerCase()),
+      matchesProduct(v.product, search, v.packageSize),
   );
   return (
     <div className="pos-layout">
@@ -2263,94 +3501,137 @@ function POS() {
             value={search}
             onChange={setSearch}
             autoFocus
-            placeholder="Scan barcode or search products…"
+            placeholder="Search by product name or brand…"
             onKeyDown={(e: React.KeyboardEvent) => {
-              if (e.key === "Enter") {
-                const match = d.variants.find(
-                  (v: Row) =>
-                    v.active &&
-                    v.product.active &&
-                    v.barcodes.some((b: Row) => b.code === search),
-                );
-                if (match) {
-                  e.preventDefault();
-                  add(match);
-                }
-              }
+              if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              if (search.trim() && rows.length === 1) add(rows[0]);
             }}
           />
-          <span className="scan-hint">
-            <ScanBarcode size={18} />
-            Scanner ready
-          </span>
-        </div>
-        <div className="category-pills">
-          <button
-            className={!category ? "selected" : ""}
-            onClick={() => setCategory("")}
+          <details
+            className="pos-filter"
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget))
+                e.currentTarget.open = false;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") e.currentTarget.open = false;
+            }}
           >
-            All products
-          </button>
-          {d.categories.map((c: Row) => (
-            <button
-              className={category === String(c.id) ? "selected" : ""}
-              key={c.id}
-              onClick={() => setCategory(String(c.id))}
-            >
-              {c.name}
-            </button>
-          ))}
-        </div>
-        <div className="product-grid">
-          {rows.map((v: Row) => (
-            <button className="product-card" key={v.id} onClick={() => add(v)}>
-              <span className="stock-label">
-                {qty(v.stock?.quantity || 0)} in stock
+            <summary>
+              <LayoutGrid size={19} />
+              <span>
+                {visibleCategories.find((c: Row) => c.id === +category)?.name ||
+                  "All Products"}
               </span>
-              <div className="product-visual">
-                {v.product.image ? (
-                  <img src={v.product.image} />
-                ) : (
-                  <PaintBucket size={45} strokeWidth={1.1} />
-                )}
-              </div>
-              <small>{v.product.brand?.name || "Unbranded"}</small>
-              <h3>{v.product.name}</h3>
-              <p>
-                {v.packageSize} · {v.unit.symbol}
-              </p>
-              <div>
-                <strong>{fmt(getPrice(v))}</strong>
-                <span>
-                  <Plus size={17} />
-                </span>
-              </div>
-            </button>
-          ))}
+              <ChevronDown size={16} />
+            </summary>
+            <div
+              className="category-pills"
+              onClick={(e) => {
+                if ((e.target as Element).closest("button"))
+                  e.currentTarget.closest("details")!.open = false;
+              }}
+            >
+              <button
+                className={!category ? "selected" : ""}
+                onClick={() => setCategory("")}
+              >
+                <LayoutGrid size={20} />
+                All Products
+              </button>
+              {visibleCategories.map((c: Row) => (
+                <button
+                  key={c.id}
+                  className={+category === c.id ? "selected" : ""}
+                  onClick={() => setCategory(String(c.id))}
+                >
+                  <CategoryPicture category={c} />
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </details>
         </div>
-        {!rows.length && (
-          <Empty
-            title="No products found"
-            text="Add products and packaging to start selling."
-          />
-        )}
+        <div className="pos-results">
+          <div className="product-grid">
+            {rows.map((v: Row) => (
+              <button
+                className="product-card"
+                key={v.id}
+                onClick={() => add(v)}
+              >
+                <span className="stock-label">
+                  {qty(v.stock?.quantity || 0)} in stock
+                </span>
+                <div className="product-visual">
+                  {v.product.image ? (
+                    <img src={v.product.image} />
+                  ) : (
+                    <PaintBucket size={45} strokeWidth={1.1} />
+                  )}
+                </div>
+                <small>{v.product.brand?.name || "Unbranded"}</small>
+                <h3>{v.product.name}</h3>
+                <p>
+                  {v.packageSize} · {v.unit.symbol}
+                </p>
+                <div>
+                  <strong>{fmt(getPrice(v))}</strong>
+                  <span>
+                    <Plus size={17} />
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+          {!rows.length && (
+            <div className="pos-empty">
+              <div className="pos-illustration" aria-hidden="true" />
+              <h2>No products found</h2>
+              <p>
+                {activeVariants.length
+                  ? "Try another name or category."
+                  : can("catalog")
+                    ? "Add products and start billing."
+                    : "Ask your administrator to add products."}
+              </p>
+              {(activeVariants.length > 0 || can("catalog")) && (
+                <Button
+                  kind="primary"
+                  onClick={() => {
+                    setSearch("");
+                    setCategory("");
+                    if (!activeVariants.length) setPage("Products");
+                  }}
+                >
+                  <Plus size={20} /> Browse Products
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       </section>
       <section className="cart card">
         <div className="cart-head">
           <span>
             <ShoppingCart size={21} />
-            <h3>Current sale</h3>
-            <Badge>{items.length}</Badge>
+            <h3>Current Sale</h3>
+            {items.length > 0 && <Badge>{items.length}</Badge>}
           </span>
-          <button
-            className="link"
-            disabled={!items.length}
-            onClick={() => setItems([])}
-          >
-            Clear
+          <button className="link" disabled={!items.length} onClick={clearCart}>
+            <RefreshCw size={16} /> Clear
           </button>
         </div>
         <div className="cart-controls">
+          {can("parties") && (
+            <button
+              className="link add-pos-customer"
+              onClick={() => setAddingCustomer(true)}
+            >
+              + Add customer
+            </button>
+          )}
           <Field label="Customer">
             <select
               value={customerId}
@@ -2359,13 +3640,14 @@ function POS() {
                 const c = d.customers.find(
                   (c: Row) => c.id === +e.target.value,
                 );
-                if (c?.type === "Wholesale") setMode("Wholesale");
+                setMode(c?.type === "Wholesale" ? "Wholesale" : "Retail");
               }}
             >
               <option value="">Walk-in customer</option>
               {d.customers.map((c: Row) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
+                  {c.phone ? " · " + c.phone : " · #" + c.id}
                 </option>
               ))}
             </select>
@@ -2377,7 +3659,8 @@ function POS() {
                 key={p}
                 onClick={() => setMode(p)}
               >
-                {p} pricing
+                {p === "Retail" ? <Tag size={16} /> : <Users size={16} />} {p}{" "}
+                Pricing
               </button>
             ))}
           </div>
@@ -2385,6 +3668,19 @@ function POS() {
         <div className="cart-lines">
           {items.map((item, index) => {
             const v = d.variants.find((v: Row) => v.id === item.variantId);
+            if (!v?.active || !v.product.active)
+              return (
+                <div key={item.variantId} className="cart-line">
+                  <span>Product unavailable</span>
+                  <Button
+                    onClick={() =>
+                      setItems(items.filter((_, i) => i !== index))
+                    }
+                  >
+                    Remove
+                  </Button>
+                </div>
+              );
             return (
               <div className="cart-line" key={v.id}>
                 <span className="product-icon">
@@ -2466,7 +3762,7 @@ function POS() {
             <Empty
               icon={ShoppingCart}
               title="Your cart is empty"
-              text="Select a product or scan a barcode."
+              text="Search products and add items to cart."
             />
           )}
         </div>
@@ -2481,92 +3777,196 @@ function POS() {
               <span className="inline-amount">
                 <input
                   id="discount"
+                  max={percent ? 100 : subtotal / 100}
                   type="number"
                   min="0"
                   step=".01"
                   value={discount}
                   onChange={(e) => setDiscount(e.target.value)}
                 />
+                <select
+                  aria-label="Discount type"
+                  value={percent ? "percent" : "amount"}
+                  onChange={(e) => {
+                    setPercent(e.target.value === "percent");
+                    setDiscount("0");
+                  }}
+                >
+                  <option value="percent">%</option>
+                  <option value="amount">{d.settings.currency}</option>
+                </select>
               </span>
             </p>
           )}
-          <p className="grand-total">
-            <span>Total</span>
-            <strong>{fmt(total)}</strong>
-          </p>
-          <AccountFields values={payment} setValues={setPayment} />
-          <Field
-            label={
-              <span>
-                Amount paid{" "}
-                <button
-                  className="link"
-                  type="button"
-                  onClick={() =>
-                    setPayment({ ...payment, amount: total / 100 })
-                  }
-                >
-                  Pay in full
-                </button>
-              </span>
-            }
-          >
-            <input
-              type="number"
-              min="0"
-              step=".01"
-              value={payment.amount}
-              onChange={(e) =>
-                setPayment({ ...payment, amount: e.target.value })
-              }
-            />
-          </Field>
-          <p className="due">
-            <span>Balance due</span>
-            <b>{fmt(total - Math.round(+payment.amount * 100))}</b>
-          </p>
+          {items.length > 0 && discountCents > 0 && (
+            <p>
+              <span>Total</span>
+              <b>{fmt(total)}</b>
+            </p>
+          )}
           <Button
             kind="primary"
-            className="full checkout"
-            disabled={!items.length || busy}
-            onClick={checkout}
+            className="full process-sale"
+            disabled={invalid}
+            title="F9"
+            onClick={beginPayment}
           >
-            <CheckCircle2 size={19} />
-            Complete sale <kbd>F9</kbd>
+            <CreditCard size={21} /> Process Sale <ArrowRight size={17} />
           </Button>
-          <small className="cart-footnote">
-            <LockKeyhole size={12} />
-            Secure, offline checkout
-          </small>
         </div>
       </section>
+      {paying && (
+        <Modal
+          title="Process Sale"
+          onClose={() => {
+            if (!busy) setPaying(false);
+          }}
+        >
+          <div className="cart-totals pos-payment">
+            <p>
+              <span>
+                {d.customers.find((c: Row) => c.id === +customerId)?.name ||
+                  "Walk-in customer"}{" "}
+                · {mode}
+              </span>
+              <b>{fmt(subtotal)}</b>
+            </p>
+            {discountCents > 0 && (
+              <p>
+                <span>Discount</span>
+                <b>−{fmt(discountCents)}</b>
+              </p>
+            )}
+            <p className="grand-total">
+              <span>Total</span>
+              <strong>{fmt(total)}</strong>
+            </p>
+            <div className="payment-choice">
+              <button
+                aria-pressed={due === 0}
+                onClick={() => setPayment({ ...payment, amount: total / 100 })}
+              >
+                Pay in full
+              </button>
+              <button
+                aria-pressed={due > 0}
+                disabled={total <= 0}
+                onClick={() => setPayment({ ...payment, amount: 0 })}
+              >
+                Udhaar / Partial
+              </button>
+            </div>
+            {due > 0 && !customer && (
+              <div className="credit-choice">
+                <p>Select a customer in the cart before recording Udhaar.</p>
+                <Button onClick={() => setPaying(false)}>
+                  Choose customer
+                </Button>
+                {can("parties") && (
+                  <Button
+                    onClick={() => {
+                      setPaying(false);
+                      setAddingCustomer(true);
+                    }}
+                  >
+                    Add customer
+                  </Button>
+                )}
+              </div>
+            )}
+            {paid > 0 && (
+              <AccountFields values={payment} setValues={setPayment} />
+            )}
+            <Field label="Amount paid">
+              <input
+                type="number"
+                min="0"
+                step=".01"
+                max={total / 100}
+                value={payment.amount}
+                onChange={(e) =>
+                  setPayment({ ...payment, amount: e.target.value })
+                }
+              />
+            </Field>
+            <p className="due">
+              <span>
+                {due > 0 && customer
+                  ? "Udhaar · " + customer.name
+                  : "Balance due"}
+              </span>
+              <b>{fmt(due)}</b>
+            </p>
+            {paymentError && !(due > 0 && !customer) && (
+              <div className="error" role="alert">
+                {paymentError}
+              </div>
+            )}
+            <Button
+              kind="primary"
+              className="full checkout"
+              disabled={invalid || Boolean(paymentError)}
+              onClick={checkout}
+            >
+              <CheckCircle2 size={19} />
+              Complete sale <kbd>F9</kbd>
+            </Button>
+          </div>
+        </Modal>
+      )}
+      {addingCustomer && (
+        <MasterEditor
+          entity="customer"
+          record={{}}
+          onClose={() => setAddingCustomer(false)}
+          onSaved={(id: number, entry: Row) => {
+            setCustomer(String(id));
+            setMode(entry.type === "Wholesale" ? "Wholesale" : "Retail");
+            setAddingCustomer(false);
+          }}
+        />
+      )}
       {invoice && <Invoice id={invoice} onClose={() => setInvoice(null)} />}
     </div>
   );
 }
 function Invoice({ id, onClose }: any) {
-  const [format, setFormat] = useState("A4"),
+  const { data: d, run, fail, busy } = useApp();
+  const [format, setFormat] = useState(d.settings.paperSize || "A5"),
     [html, setHtml] = useState("");
-  const { run, fail } = useApp();
   useEffect(() => {
+    let current = true;
+    setHtml("");
     call("invoice", { id, format })
-      .then(setHtml)
-      .catch((e: any) => fail(e.message));
+      .then((value) => {
+        if (current) setHtml(value);
+      })
+      .catch((e: any) => {
+        if (current) fail(e.message);
+      });
+    return () => {
+      current = false;
+    };
   }, [id, format]);
   return (
     <Modal title="Invoice preview" onClose={onClose} wide>
       <div className="page-toolbar">
         <select
           className="compact"
+          aria-label="Invoice paper size"
           value={format}
           onChange={(e) => setFormat(e.target.value)}
         >
-          <option value="A4">A4 invoice</option>
-          <option value="80">80 mm thermal</option>
-          <option value="58">58 mm thermal</option>
+          <PaperOptions />
         </select>
+        <span className="muted printer-summary">
+          {d.settings.printerName || "Windows print dialog"} ·{" "}
+          {d.settings.printCopies || 1}{" "}
+          {Number(d.settings.printCopies || 1) === 1 ? "copy" : "copies"}
+        </span>
         <span className="toolbar-spacer" />
         <Button
+          disabled={busy || !html}
           onClick={() =>
             run("print", { id, format, operation: "pdf" }, "PDF saved").catch(
               () => {},
@@ -2578,6 +3978,7 @@ function Invoice({ id, onClose }: any) {
         </Button>
         <Button
           kind="primary"
+          disabled={busy || !html}
           onClick={() =>
             run(
               "print",
@@ -2592,169 +3993,517 @@ function Invoice({ id, onClose }: any) {
       </div>
       <div
         className="invoice-paper"
-        style={{ maxWidth: format === "A4" ? "100%" : Number(format) * 4 }}
+        style={{
+          maxWidth:
+            format === "A4"
+              ? "100%"
+              : format === "A5"
+                ? "148mm"
+                : Number(format) * 4,
+        }}
       >
-        <iframe title="Invoice" sandbox="" srcDoc={html} />
+        {html && (
+          <iframe
+            key={format}
+            title="Invoice"
+            sandbox="allow-same-origin"
+            srcDoc={html}
+          />
+        )}
       </div>
     </Modal>
   );
 }
+function SalesHistory({
+  onView,
+  onPrint,
+}: {
+  onView: (sale: Row) => void;
+  onPrint: (id: number) => void;
+}) {
+  const { data: d, fmt, setPage } = useApp();
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const [period, setPeriod] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const names = new Map<number, string>(
+    d.users.map((u: Row) => [u.id, u.name]),
+  );
+  const net = (sale: Row) => sale.total - sum(sale.returns, "total");
+  const paymentStatus = (sale: Row) => {
+    if (sale.returns.length && net(sale) === 0) return "Returned";
+    if (sale.outstanding <= 0) return "Paid";
+    return sale.outstanding < net(sale) ? "Partial" : "Unpaid";
+  };
+  const start = new Date();
+  if (period === "week") start.setDate(start.getDate() - 6);
+  if (period === "month") start.setDate(1);
+  const lower =
+    period === "custom" ? from : period === "all" ? "" : date(start);
+  const upper = period === "custom" ? to : period === "all" ? "" : TODAY();
+  const invalid = Boolean(lower && upper && lower > upper);
+  const text = query.trim().toLowerCase();
+  const rows: Row[] = d.sales.filter((sale: Row) => {
+    const day = date(sale.createdAt);
+    if ((lower && day < lower) || (upper && day > upper)) return false;
+    if (
+      status === "Returned"
+        ? !sale.returns.length
+        : status && paymentStatus(sale) !== status
+    )
+      return false;
+    return (
+      !text ||
+      [
+        sale.number,
+        sale.customer?.name || "Walk-in customer",
+        names.get(sale.userId),
+        ...sale.items.map((i: Row) => i.description),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(text)
+    );
+  });
+  const total = rows.reduce((n, sale) => n + net(sale), 0);
+  const due = sum(rows, "outstanding");
+  const filtered = Boolean(query || status || period !== "all");
+  const reset = () => {
+    setQuery("");
+    setStatus("");
+    setPeriod("all");
+    setFrom("");
+    setTo("");
+  };
+  const cards = [
+    { label: "Invoices", value: rows.length.toLocaleString(), icon: Receipt },
+    { label: "Net sales", value: fmt(total), icon: ChartNoAxesColumn },
+    { label: "Collected", value: fmt(total - due), icon: Wallet },
+    { label: "Outstanding", value: fmt(due), icon: Clock },
+  ];
+  return (
+    <div className="sales-history">
+      <header className="history-banner">
+        <h1>Sales History</h1>
+        <Button kind="primary" onClick={() => setPage("Point of Sale")}>
+          <Plus size={18} /> New Sale
+        </Button>
+      </header>
+      <StoreMetrics cards={cards} />
+      <section className="history-list card">
+        <div className="history-tools">
+          <h2>
+            <Receipt /> Sales invoices
+          </h2>
+          <div className="history-controls">
+            <SearchBox
+              value={query}
+              onChange={setQuery}
+              aria-label="Search sales"
+              placeholder="Invoice, customer, product or cashier…"
+            />
+            <select
+              aria-label="Payment status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+            >
+              <option value="">All statuses</option>
+              <option>Paid</option>
+              <option>Partial</option>
+              <option>Unpaid</option>
+              <option value="Returned">With returns</option>
+            </select>
+            <label className="period-control">
+              <CalendarDays size={17} />
+              <select
+                aria-label="Invoice period"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+              >
+                <option value="all">All dates</option>
+                <option value="today">Today</option>
+                <option value="week">Last 7 days</option>
+                <option value="month">This month</option>
+                <option value="custom">Custom dates</option>
+              </select>
+            </label>
+            {filtered && (
+              <button className="link" onClick={reset}>
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+        {period === "custom" && (
+          <div className="history-dates">
+            <label>
+              From{" "}
+              <input
+                type="date"
+                aria-label="From date"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </label>
+            <label>
+              To{" "}
+              <input
+                type="date"
+                aria-label="To date"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </label>
+          </div>
+        )}
+        <Table
+          rows={rows}
+          key={JSON.stringify([query, status, period, from, to])}
+          onRow={onView}
+          columns={[
+            {
+              key: "number",
+              label: "Invoice",
+              className: "mono",
+              render: (r: Row) => <b>{r.number}</b>,
+            },
+            {
+              key: "createdAt",
+              label: "Date & time",
+              render: (r: Row) => (
+                <>
+                  {new Date(r.createdAt).toLocaleDateString("en-GB", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                  <small>{time(r.createdAt)}</small>
+                </>
+              ),
+            },
+            {
+              key: "customer",
+              label: "Customer",
+              render: (r: Row) => (
+                <>
+                  <b>{r.customer?.name || "Walk-in customer"}</b>
+                  <small>{r.mode}</small>
+                </>
+              ),
+            },
+            ...(names.size
+              ? [
+                  {
+                    key: "userId",
+                    label: "Sold by",
+                    render: (r: Row) => names.get(r.userId) || r.userId,
+                  },
+                ]
+              : []),
+            {
+              key: "total",
+              label: "Net total",
+              className: "history-money",
+              render: (r: Row) => fmt(net(r)),
+            },
+            {
+              key: "outstanding",
+              label: "Due",
+              className: "history-money",
+              render: (r: Row) =>
+                r.outstanding ? <b>{fmt(r.outstanding)}</b> : "—",
+            },
+            {
+              key: "status",
+              label: "Status",
+              render: (r: Row) => (
+                <>
+                  <span className={"payment-state " + paymentStatus(r)}>
+                    {paymentStatus(r)}
+                  </span>
+                  {r.returns.length > 0 && net(r) > 0 && (
+                    <small>Partial return</small>
+                  )}
+                </>
+              ),
+            },
+          ]}
+          actions={(sale: Row) => (
+            <>
+              <Button kind="small" onClick={() => onView(sale)}>
+                View
+              </Button>
+              <button
+                className="icon-btn"
+                title="Invoice preview and print"
+                aria-label={"Print " + sale.number}
+                onClick={() => onPrint(sale.id)}
+              >
+                <Printer size={17} />
+              </button>
+            </>
+          )}
+          empty={{
+            icon: Receipt,
+            title: invalid
+              ? "Check the date range"
+              : filtered
+                ? "No matching invoices"
+                : "No sales yet",
+            text: invalid
+              ? "The start date must be on or before the end date."
+              : filtered
+                ? "Try another search or reset your filters."
+                : "Completed sales will appear here.",
+          }}
+        />
+      </section>
+    </div>
+  );
+}
 function Transactions({ kind }: any) {
-  const { data: d, fmt, run, can } = useApp(),
+  const { data: d, fmt, run, can, busy } = useApp(),
+    [filter, setFilter] = useState(""),
     [search, setSearch] = useState(""),
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [show, setShow] = useState(false),
-    [detail, setDetail] = useState<Row | null>(null),
+    [selected, setDetail] = useState<Row | null>(null),
     [invoice, setInvoice] = useState<number | null>(null),
     [ret, setRet] = useState<Row | null>(null);
   const isSale = kind === "sale";
-  const rows = (isSale ? d.sales : d.purchases).filter(
-    (r: Row) =>
-      `${r.number} ${r.customer?.name || r.supplier?.name || "Walk-in"}`
-        .toLowerCase()
-        .includes(search.toLowerCase()) &&
-      (!from || date(r.createdAt) >= from) &&
-      (!to || date(r.createdAt) <= to),
-  );
+  const detail =
+    selected &&
+    (isSale ? d.sales : d.purchases).find((r: Row) => r.id === selected.id);
+  const base: Row[] = isSale
+    ? []
+    : d.purchases.filter(
+        (r: Row) =>
+          [
+            r.number,
+            r.supplier?.name,
+            ...r.items.map((i: Row) => i.description),
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(search.trim().toLowerCase()) &&
+          (!from || date(r.createdAt) >= from) &&
+          (!to || date(r.createdAt) <= to),
+      );
+  const received = base.filter((r) => r.status === "RECEIVED");
+  const net = (r: Row) => r.total - sum(r.returns, "total");
+  const rows =
+    filter === "due"
+      ? received.filter((r) => r.outstanding > 0)
+      : filter
+        ? base.filter((r) => r.status === filter)
+        : base;
   return (
     <>
-      <div className="page-toolbar">
-        <SearchBox
-          value={search}
-          onChange={setSearch}
-          placeholder="Search invoice or name…"
-        />
-        <input
-          aria-label="From date"
-          className="date-input"
-          type="date"
-          value={from}
-          onChange={(e) => setFrom(e.target.value)}
-        />
-        <input
-          aria-label="To date"
-          className="date-input"
-          type="date"
-          value={to}
-          onChange={(e) => setTo(e.target.value)}
-        />
-        <span className="toolbar-spacer" />
-        {!isSale && (
-          <Button kind="primary" onClick={() => setShow(true)}>
-            <Plus size={17} />
-            New purchase
-          </Button>
-        )}
-      </div>
-      <div className="stats-grid three">
-        <Stat
-          label={isSale ? "Sales invoices" : "Purchase invoices"}
-          value={rows.length}
-          caption="In the selected period"
-          icon={Receipt}
-        />
-        <Stat
-          label={isSale ? "Net invoiced sales" : "Received purchase total"}
-          value={fmt(
-            rows
-              .filter((r: Row) => isSale || r.status === "RECEIVED")
-              .reduce(
-                (s: number, r: Row) => s + r.total - sum(r.returns, "total"),
-                0,
-              ),
-          )}
-          caption="After linked returns"
-          icon={Wallet}
-        />
-        <Stat
-          label="Outstanding"
-          value={fmt(
-            sum(
-              rows.filter((r: Row) => isSale || r.status === "RECEIVED"),
-              "outstanding",
-            ),
-          )}
-          caption="Unpaid invoice balances"
-          icon={Clock}
-        />
-      </div>
-      <div className="card">
-        <Table
-          rows={rows}
-          columns={[
-            { key: "number", label: "INVOICE", className: "mono" },
-            {
-              key: "createdAt",
-              label: "DATE",
-              render: (r: Row) => date(r.createdAt),
-            },
-            {
-              key: "party",
-              label: isSale ? "CUSTOMER" : "SUPPLIER",
-              render: (r: Row) =>
-                r.customer?.name || r.supplier?.name || "Walk-in customer",
-            },
-            {
-              key: "total",
-              label: "TOTAL",
-              render: (r: Row) => fmt(r.total - sum(r.returns, "total")),
-            },
-            {
-              key: "outstanding",
-              label: "DUE",
-              render: (r: Row) => fmt(r.outstanding),
-            },
-            {
-              key: "status",
-              label: "STATUS",
-              render: (r: Row) => (
-                <Badge
-                  tone={r.status === "ORDERED" || r.outstanding ? "amber" : ""}
+      {isSale ? (
+        <SalesHistory onView={setDetail} onPrint={setInvoice} />
+      ) : (
+        <div className="operations purchases-view">
+          <header className="ops-title">
+            <h1>Purchases</h1>
+            <Button kind="primary" onClick={() => setShow(true)}>
+              <Plus size={17} />
+              New purchase
+            </Button>
+          </header>
+          <div className="purchase-summary">
+            <button
+              aria-pressed={filter === "RECEIVED"}
+              onClick={() => setFilter(filter === "RECEIVED" ? "" : "RECEIVED")}
+            >
+              <ShoppingBag />
+              <span>
+                Received after returns
+                <strong>{fmt(received.reduce((n, r) => n + net(r), 0))}</strong>
+              </span>
+            </button>
+            <button
+              aria-pressed={filter === "ORDERED"}
+              onClick={() => setFilter(filter === "ORDERED" ? "" : "ORDERED")}
+            >
+              <Truck />
+              <span>
+                Awaiting delivery
+                <strong>{base.length - received.length}</strong>
+              </span>
+            </button>
+            <button
+              aria-pressed={filter === "due"}
+              onClick={() => setFilter(filter === "due" ? "" : "due")}
+            >
+              <Wallet />
+              <span>
+                Supplier invoices due
+                <strong>{fmt(sum(received, "outstanding"))}</strong>
+              </span>
+            </button>
+          </div>
+          <section className="history-list card">
+            <div className="catalog-tabs">
+              {[
+                ["", "All purchases"],
+                ["ORDERED", "Pending"],
+                ["RECEIVED", "Received"],
+                ["due", "Outstanding"],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  aria-pressed={key === filter}
+                  onClick={() => setFilter(key)}
                 >
-                  {r.status === "ORDERED"
-                    ? "Ordered"
-                    : r.outstanding
-                      ? "Outstanding"
-                      : "Paid"}
-                </Badge>
-              ),
-            },
-          ]}
-          actions={(r: Row) => (
-            <>
-              <Button kind="small" onClick={() => setDetail(r)}>
-                View
-              </Button>
-              {isSale && (
-                <Button kind="text" onClick={() => setInvoice(r.id)}>
-                  <Printer size={15} />
-                </Button>
-              )}
-              {r.status === "ORDERED" && (
-                <Button
-                  kind="text"
-                  onClick={() =>
-                    run(
-                      "receive",
-                      { id: r.id },
-                      "Order received into stock",
-                    ).catch(() => {})
-                  }
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="history-controls catalog-filters">
+              <SearchBox
+                value={search}
+                onChange={setSearch}
+                aria-label="Search purchases"
+                placeholder="Invoice, supplier or product…"
+              />
+              <label>
+                From{" "}
+                <input
+                  aria-label="From date"
+                  type="date"
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                />
+              </label>
+              <label>
+                To{" "}
+                <input
+                  aria-label="To date"
+                  type="date"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                />
+              </label>
+              {(search || filter || from || to) && (
+                <button
+                  className="link"
+                  onClick={() => {
+                    setSearch("");
+                    setFilter("");
+                    setFrom("");
+                    setTo("");
+                  }}
                 >
-                  Receive
-                </Button>
+                  Reset
+                </button>
               )}
-            </>
-          )}
-          empty={{
-            title: isSale ? "No sales yet" : "No purchases yet",
-            text: isSale
-              ? "Complete your first sale in Point of Sale."
-              : "Record a purchase to restock your shelves.",
-          }}
-        />
-      </div>
+            </div>
+            <Table
+              key={JSON.stringify([filter, search, from, to])}
+              rows={rows}
+              onRow={setDetail}
+              columns={[
+                {
+                  key: "supplier",
+                  label: "Supplier / invoice",
+                  render: (r: Row) => (
+                    <div className="cell-with-icon">
+                      <span className="product-icon">
+                        <Building2 size={18} />
+                      </span>
+                      <div>
+                        <b>{r.supplier?.name || "No supplier"}</b>
+                        <small>{r.number}</small>
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  key: "createdAt",
+                  label: "Created",
+                  render: (r: Row) => (
+                    <>
+                      {date(r.createdAt)}
+                      <small>
+                        {r.items.length}{" "}
+                        {r.items.length === 1 ? "item" : "items"}
+                      </small>
+                    </>
+                  ),
+                },
+                {
+                  key: "status",
+                  label: "Delivery",
+                  render: (r: Row) =>
+                    r.status === "ORDERED" ? (
+                      <span className="payment-state Partial">Pending</span>
+                    ) : (
+                      <>
+                        <span className="payment-state">Received</span>
+                        <small>{date(r.receivedAt)}</small>
+                      </>
+                    ),
+                },
+                {
+                  key: "total",
+                  label: "Net total",
+                  className: "mono",
+                  render: (r: Row) => fmt(net(r)),
+                },
+                {
+                  key: "outstanding",
+                  label: "Due",
+                  className: "mono",
+                  render: (r: Row) =>
+                    r.status === "ORDERED" ? (
+                      "—"
+                    ) : r.outstanding ? (
+                      <span className="negative">{fmt(r.outstanding)}</span>
+                    ) : (
+                      <span className="positive">Paid</span>
+                    ),
+                },
+              ]}
+              actions={(r: Row) => (
+                <>
+                  <Button kind="small" onClick={() => setDetail(r)}>
+                    View
+                  </Button>
+                  {r.status === "ORDERED" && (
+                    <Button
+                      kind="primary"
+                      disabled={busy}
+                      onClick={() =>
+                        run(
+                          "receive",
+                          { id: r.id },
+                          "Order received into stock",
+                        ).catch(() => {})
+                      }
+                    >
+                      Receive
+                    </Button>
+                  )}
+                </>
+              )}
+              empty={{
+                icon: Truck,
+                title:
+                  from && to && from > to
+                    ? "Check your date range"
+                    : d.purchases.length
+                      ? "No matching purchases"
+                      : "No purchases yet",
+                text: d.purchases.length
+                  ? "Change the dates or reset your filters."
+                  : "Record a purchase to restock your shelves.",
+              }}
+            />
+          </section>
+        </div>
+      )}
       {show && <PurchaseForm onClose={() => setShow(false)} />}
       {detail && (
         <Modal wide title={detail.number} onClose={() => setDetail(null)}>
@@ -2820,7 +4569,7 @@ function Transactions({ kind }: any) {
             ]}
             empty={{
               title: "No payments recorded",
-              text: "Collect or pay against this invoice from the payments page.",
+              text: "Payments made at checkout appear here.",
               icon: Wallet,
             }}
           />
@@ -2892,7 +4641,8 @@ function Transactions({ kind }: any) {
   );
 }
 function PurchaseForm({ onClose }: any) {
-  const { data: d, fmt, run, busy } = useApp();
+  const { data: d, fmt, run, busy, can } = useApp();
+  const [editor, setEditor] = useState<Row | null>(null);
   const [items, setItems] = useState<Row[]>([
       { variantId: "", quantity: 1, price: 0 },
     ]),
@@ -2911,111 +4661,178 @@ function PurchaseForm({ onClose }: any) {
     items.reduce((s, i) => s + Math.round(+i.quantity * +i.price * 100), 0) -
     Math.round(+values.discount * 100) +
     Math.round(+values.charges * 100);
+  const supplier = d.suppliers.find((s: Row) => s.id === +values.supplierId);
+  function saved(id: number, entry: Row) {
+    if (editor?.entity === "supplier") setValues({ ...values, supplierId: id });
+    if (editor?.entity === "product") {
+      setEditor({ entity: "variant", record: { productId: id } });
+      return;
+    }
+    if (editor?.entity === "variant") {
+      const line = { variantId: id, price: +entry.cost, quantity: 1 };
+      const index = items.findIndex((i) => !i.variantId);
+      setItems(
+        index < 0
+          ? [...items, line]
+          : items.map((item, n) => (n === index ? line : item)),
+      );
+    }
+    setEditor(null);
+  }
   return (
-    <Modal
-      title="New purchase"
-      description="Receive stock now or save a purchase order for later."
-      wide
-      onClose={onClose}
-    >
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          try {
-            await run("purchase", { ...values, items, payment });
-            onClose();
-          } catch {}
-        }}
+    <>
+      <Modal
+        title="New purchase"
+        description="Receive stock now or save a purchase order for later."
+        wide
+        onClose={onClose}
       >
-        <div className="form-grid">
-          <Field label="Supplier">
-            <select
-              required
-              value={values.supplierId}
-              onChange={(e) =>
-                setValues({ ...values, supplierId: +e.target.value })
-              }
-            >
-              <option value="" disabled>
-                Select supplier
-              </option>
-              {d.suppliers.map((s: Row) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await run("purchase", { ...values, items, payment });
+              onClose();
+            } catch {}
+          }}
+        >
+          <div className="form-grid">
+            <Field label="Supplier">
+              <select
+                required
+                value={values.supplierId}
+                onChange={(e) =>
+                  setValues({ ...values, supplierId: +e.target.value })
+                }
+              >
+                <option value="" disabled>
+                  Select supplier
                 </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Purchase status">
-            <select
-              value={values.status}
-              onChange={(e) => {
-                setValues({ ...values, status: e.target.value });
-                if (e.target.value === "ORDERED")
-                  setPayment({ ...payment, amount: 0 });
-              }}
+                {d.suppliers.map((s: Row) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.brand ? " · " + s.brand.name : ""}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Purchase status">
+              <select
+                value={values.status}
+                onChange={(e) => {
+                  setValues({ ...values, status: e.target.value });
+                  if (e.target.value === "ORDERED")
+                    setPayment({ ...payment, amount: 0 });
+                }}
+              >
+                <option value="RECEIVED">Received · add to inventory</option>
+                <option value="ORDERED">Purchase order · receive later</option>
+              </select>
+            </Field>
+          </div>
+          <div className="purchase-setup">
+            <Button
+              type="button"
+              kind="small"
+              onClick={() => setEditor({ entity: "supplier", record: {} })}
             >
-              <option value="RECEIVED">Received · add to inventory</option>
-              <option value="ORDERED">Purchase order · receive later</option>
-            </select>
-          </Field>
-        </div>
-        <Lines items={items} setItems={setItems} pricing />
-        <div className="form-grid">
-          <Field label="Discount">
-            <input
-              type="number"
-              min="0"
-              step=".01"
-              value={values.discount}
-              onChange={(e) =>
-                setValues({ ...values, discount: e.target.value })
-              }
-            />
-          </Field>
-          <Field label="Additional charges">
-            <input
-              type="number"
-              min="0"
-              step=".01"
-              value={values.charges}
-              onChange={(e) =>
-                setValues({ ...values, charges: e.target.value })
-              }
-            />
-          </Field>
-        </div>
-        <div className="total-banner">
-          Purchase total <strong>{fmt(total)}</strong>
-        </div>
-        {values.status === "RECEIVED" && (
-          <>
-            <AccountFields values={payment} setValues={setPayment} />
-            <Field label="Amount paid">
+              <Plus size={15} />
+              Add supplier
+            </Button>
+            {can("catalog") && (
+              <Button
+                type="button"
+                kind="small"
+                disabled={!supplier}
+                onClick={() =>
+                  setEditor({
+                    entity: "product",
+                    record: { brandName: supplier.brand?.name || "" },
+                  })
+                }
+              >
+                <Plus size={15} />
+                New product &amp; pack
+              </Button>
+            )}
+            {can("catalog") && d.products.length > 0 && (
+              <Button
+                type="button"
+                kind="small"
+                disabled={!supplier}
+                onClick={() => setEditor({ entity: "variant", record: {} })}
+              >
+                Add pack
+              </Button>
+            )}
+            {supplier?.brand && <Badge>{supplier.brand.name}</Badge>}
+          </div>
+          <Lines items={items} setItems={setItems} pricing />
+          <div className="form-grid">
+            <Field label="Discount">
               <input
                 type="number"
                 min="0"
                 step=".01"
-                value={payment.amount}
+                value={values.discount}
                 onChange={(e) =>
-                  setPayment({ ...payment, amount: e.target.value })
+                  setValues({ ...values, discount: e.target.value })
                 }
               />
             </Field>
-          </>
-        )}
-        <div className="form-actions">
-          <Button type="button" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button kind="primary" disabled={busy} type="submit">
-            {values.status === "ORDERED"
-              ? "Save purchase order"
-              : "Receive purchase"}
-          </Button>
-        </div>
-      </form>
-    </Modal>
+            <Field label="Additional charges">
+              <input
+                type="number"
+                min="0"
+                step=".01"
+                value={values.charges}
+                onChange={(e) =>
+                  setValues({ ...values, charges: e.target.value })
+                }
+              />
+            </Field>
+          </div>
+          <div className="total-banner">
+            Purchase total <strong>{fmt(total)}</strong>
+          </div>
+          {values.status === "RECEIVED" && (
+            <>
+              <AccountFields values={payment} setValues={setPayment} />
+              <Field label="Amount paid">
+                <input
+                  type="number"
+                  min="0"
+                  step=".01"
+                  value={payment.amount}
+                  onChange={(e) =>
+                    setPayment({ ...payment, amount: e.target.value })
+                  }
+                />
+              </Field>
+            </>
+          )}
+          <div className="form-actions">
+            <Button type="button" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button kind="primary" disabled={busy} type="submit">
+              {values.status === "ORDERED"
+                ? "Save purchase order"
+                : "Receive purchase"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      {editor && (
+        <MasterEditor
+          key={editor.entity}
+          {...editor}
+          purchasing
+          onSaved={saved}
+          onClose={() => setEditor(null)}
+        />
+      )}
+    </>
   );
 }
 function ReturnForm({ invoice, kind, onClose }: any) {
@@ -3190,181 +5007,443 @@ function ReturnForm({ invoice, kind, onClose }: any) {
   );
 }
 
-function Inventory({ adjustments = false }: any) {
-  const { data: d, fmt, run, busy, can } = useApp();
+type StockActions = {
+  start: (kind: string, id?: number) => void;
+  ledger: (record: Row) => void;
+};
+const movementTypes = [
+  { kind: "ADJUSTMENT", label: "Adjust quantity", icon: ClipboardList },
+  { kind: "OPENING", label: "Opening stock", icon: Boxes },
+  { kind: "DAMAGE", label: "Record damage", icon: AlertTriangle },
+  { kind: "CONVERSION", label: "Convert packs", icon: ArrowLeftRight },
+];
+function InventoryList({ start, ledger }: StockActions) {
+  const { data: d, fmt, can } = useApp();
   const [search, setSearch] = useState(""),
-    [low, setLow] = useState(false),
-    [ledger, setLedger] = useState<Row | null>(null),
-    [show, setShow] = useState(false),
-    [values, setValues] = useState<Row>({
-      variantId: "",
-      quantity: 0,
-      kind: "ADJUSTMENT",
-      reason: "",
-      targetVariantId: "",
-      targetQuantity: 1,
-    });
-  const rows = d.variants.filter(
+    [category, setCategory] = useState(""),
+    [level, setLevel] = useState("");
+  const stock = (v: Row) => v.stock?.quantity ?? 0;
+  const value = (v: Row) => Math.round((v.cost * stock(v)) / 1000);
+  const status = (v: Row) =>
+    stock(v) <= 0
+      ? "Out of stock"
+      : stock(v) <= v.minimum
+        ? "Low stock"
+        : "In stock";
+  const base: Row[] = d.variants.filter(
     (v: Row) =>
-      `${v.product.name} ${v.packageSize}`
-        .toLowerCase()
-        .includes(search.toLowerCase()) &&
-      (!low || (v.stock?.quantity || 0) <= v.minimum),
+      matchesProduct(v.product, search, v.packageSize) &&
+      (!category || +category === v.product.categoryId),
   );
+  const levels = ["In stock", "Low stock", "Out of stock"].map((name) => ({
+    name,
+    count: base.filter((v) => status(v) === name).length,
+  }));
+  const rows = base.filter((v) => !level || status(v) === level);
   return (
-    <>
-      <div className="page-toolbar">
-        <SearchBox
-          value={search}
-          onChange={setSearch}
-          placeholder="Search inventory…"
-        />
-        {!adjustments && (
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={low}
-              onChange={(e) => setLow(e.target.checked)}
-            />
-            Low stock only
-          </label>
-        )}
-        <span className="toolbar-spacer" />
-        <Button kind="primary" onClick={() => setShow(true)}>
+    <div className="operations inventory-view">
+      <header className="ops-title">
+        <h1>Inventory</h1>
+        <Button kind="primary" onClick={() => start("ADJUSTMENT")}>
           <Plus size={17} />
           Record stock change
         </Button>
-      </div>
-      {!adjustments && (
-        <div className="stats-grid three">
-          <Stat
-            label="Packaging variants"
-            value={d.variants.length}
-            caption="Independently tracked stock"
-            icon={Boxes}
-          />
-          {can("profit") && (
-            <Stat
-              label="Inventory value"
-              value={fmt(
-                d.variants.reduce(
-                  (s: number, v: Row) =>
-                    s + Math.round((v.cost * (v.stock?.quantity || 0)) / 1000),
-                  0,
-                ),
-              )}
-              caption="Weighted average purchase cost"
-              icon={Wallet}
-            />
-          )}
-          <Stat
-            label="Low stock"
-            value={
-              d.variants.filter(
-                (v: Row) => (v.stock?.quantity || 0) <= v.minimum,
-              ).length
-            }
-            caption="At or below minimum levels"
-            icon={AlertTriangle}
-            warning
-          />
+      </header>
+      <section className="inventory-summary">
+        <div>
+          <span>
+            <Boxes size={18} />
+            Stock on hand
+          </span>
+          <strong>{qty(base.reduce((n, v) => n + stock(v), 0))}</strong>
         </div>
-      )}
-      <Section
-        title={adjustments ? "Stock adjustment history" : "Stock overview"}
-        subtitle="Every stock change is recorded in the movement ledger"
-      >
+        {can("profit") && (
+          <div>
+            <span>
+              <Wallet size={18} />
+              Inventory value
+            </span>
+            <strong>{fmt(base.reduce((n, v) => n + value(v), 0))}</strong>
+          </div>
+        )}
+        <div className="availability">
+          <span>Stock levels · {base.length} packaging variants</span>
+          <div className="level-bar" aria-hidden="true">
+            {levels.map(({ name, count }) => (
+              <i key={name} style={{ flex: count }} />
+            ))}
+          </div>
+          <div className="level-buttons">
+            {levels.map(({ name, count }) => (
+              <button
+                key={name}
+                aria-pressed={level === name}
+                onClick={() => setLevel(level === name ? "" : name)}
+              >
+                {name} <b>{count}</b>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+      <section className="history-list card">
+        <div className="history-tools">
+          <h2>
+            <Package />
+            Stock overview
+          </h2>
+          <div className="history-controls">
+            <SearchBox
+              aria-label="Search inventory"
+              value={search}
+              onChange={setSearch}
+              placeholder="Product, brand or package size…"
+            />
+            <select
+              aria-label="Inventory category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+            >
+              <option value="">All categories</option>
+              {d.categories.map((c: Row) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Stock level"
+              value={level}
+              onChange={(e) => setLevel(e.target.value)}
+            >
+              <option value="">All levels</option>
+              {levels.map(({ name }) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+            {(search || category || level) && (
+              <button
+                className="link"
+                onClick={() => {
+                  setSearch("");
+                  setCategory("");
+                  setLevel("");
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
         <Table
-          rows={adjustments ? d.adjustments : rows}
-          columns={
-            adjustments
+          key={JSON.stringify([category, level, search])}
+          rows={rows}
+          columns={[
+            {
+              key: "product",
+              label: "Product",
+              render: (v: Row) => (
+                <div className="cell-with-icon catalog-product">
+                  {v.product.image ? (
+                    <img
+                      className="product-thumb"
+                      src={v.product.image}
+                      alt=""
+                    />
+                  ) : (
+                    <span className="product-icon">
+                      <PaintBucket size={20} />
+                    </span>
+                  )}
+                  <div>
+                    <b>{v.product.name}</b>
+                    <small>
+                      {v.product.brand?.name || "Unbranded"}
+                      {!v.active || !v.product.active ? " · Archived" : ""}
+                    </small>
+                  </div>
+                </div>
+              ),
+            },
+            { key: "packageSize", label: "Packaging" },
+            {
+              key: "stock",
+              label: "On hand",
+              className: "mono",
+              render: (v: Row) => (
+                <b>
+                  {qty(stock(v))} {v.unit.symbol}
+                </b>
+              ),
+            },
+            {
+              key: "minimum",
+              label: "Minimum",
+              className: "mono",
+              render: (v: Row) => qty(v.minimum),
+            },
+            ...(can("profit")
               ? [
-                  { key: "reference", label: "REFERENCE", className: "mono" },
                   {
-                    key: "createdAt",
-                    label: "DATE",
-                    render: (r: Row) => date(r.createdAt),
-                  },
-                  { key: "reason", label: "REASON" },
-                  { key: "userId", label: "OPERATOR ID" },
-                ]
-              : [
-                  {
-                    key: "product",
-                    label: "PRODUCT",
-                    render: (v: Row) => (
-                      <div className="cell-title">
-                        {v.product.name}
-                        <small>{v.product.brand?.name || "Unbranded"}</small>
-                      </div>
-                    ),
-                  },
-                  { key: "packageSize", label: "PACKAGING" },
-                  {
-                    key: "quantity",
-                    label: "ON HAND",
-                    render: (v: Row) => (
-                      <b>
-                        {qty(v.stock?.quantity || 0)} {v.unit.symbol}
-                      </b>
-                    ),
-                  },
-                  {
-                    key: "minimum",
-                    label: "MINIMUM",
-                    render: (v: Row) => qty(v.minimum),
-                  },
-                  ...(can("profit")
-                    ? [
-                        {
-                          key: "value",
-                          label: "VALUE",
-                          render: (v: Row) =>
-                            fmt(
-                              Math.round(
-                                (v.cost * (v.stock?.quantity || 0)) / 1000,
-                              ),
-                            ),
-                        },
-                      ]
-                    : []),
-                  {
-                    key: "status",
-                    label: "STATUS",
-                    render: (v: Row) => (
-                      <Badge
-                        tone={
-                          (v.stock?.quantity || 0) <= v.minimum ? "amber" : ""
-                        }
-                      >
-                        {(v.stock?.quantity || 0) <= v.minimum
-                          ? "Low stock"
-                          : "In stock"}
-                      </Badge>
-                    ),
+                    key: "cost",
+                    label: "Value",
+                    className: "mono",
+                    render: (v: Row) => fmt(value(v)),
                   },
                 ]
-          }
+              : []),
+            {
+              key: "level",
+              label: "Status",
+              render: (v: Row) => (
+                <span
+                  className={
+                    "payment-state " +
+                    (stock(v) <= 0
+                      ? "Unpaid"
+                      : stock(v) <= v.minimum
+                        ? "Partial"
+                        : "")
+                  }
+                >
+                  {status(v)}
+                </span>
+              ),
+            },
+          ]}
+          actions={(v: Row) => (
+            <>
+              <Button kind="small" onClick={() => ledger(v)}>
+                View ledger
+              </Button>
+              {v.active && v.product.active && (
+                <button
+                  className="icon-btn"
+                  aria-label={"Adjust " + v.product.name + " " + v.packageSize}
+                  title="Adjust stock"
+                  onClick={() => start("ADJUSTMENT", v.id)}
+                >
+                  <ClipboardList size={17} />
+                </button>
+              )}
+            </>
+          )}
+          empty={{
+            icon: Boxes,
+            title: d.variants.length
+              ? "No matching stock"
+              : "No stock records yet",
+            text: d.variants.length
+              ? "Try another search or stock level."
+              : "Add packaging or receive a purchase to begin.",
+          }}
+        />
+      </section>
+    </div>
+  );
+}
+
+function AdjustmentLog({ start, ledger }: StockActions) {
+  const { data: d } = useApp();
+  const [search, setSearch] = useState(""),
+    [type, setType] = useState("");
+  const operators = new Map<number, string>(
+    d.users.map((u: Row) => [u.id, u.name]),
+  );
+  const changes = new Map<string, Row[]>();
+  for (const m of d.movements) {
+    const entries = changes.get(m.reference) ?? [];
+    entries.push(m);
+    changes.set(m.reference, entries);
+  }
+  const operator = (r: Row) =>
+    operators.get(r.userId) || "Operator " + r.userId;
+  const lines = (r: Row) => changes.get(r.reference) ?? [];
+  const rows = d.adjustments.filter(
+    (r: Row) =>
+      (!type || lines(r).some((m) => m.type === type)) &&
+      [
+        r.reason,
+        r.reference,
+        operator(r),
+        ...lines(r).map(
+          (m) => m.variant.product.name + " " + m.variant.packageSize,
+        ),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+  );
+  return (
+    <div className="operations adjustment-view">
+      <header className="ops-title">
+        <h1>Stock Adjustments</h1>
+        <span className="ops-count">
+          {d.adjustments.length}{" "}
+          {d.adjustments.length === 1 ? "record" : "records"}
+        </span>
+      </header>
+      <div className="change-buttons">
+        {movementTypes.map(({ kind, label, icon: Icon }) => (
+          <button key={kind} onClick={() => start(kind)}>
+            <span>
+              <Icon size={21} />
+            </span>
+            {label}
+            <ArrowRight size={16} />
+          </button>
+        ))}
+      </div>
+      <section className="history-list card">
+        <div className="history-tools">
+          <h2>
+            <Clock />
+            Adjustment history
+          </h2>
+          <div className="history-controls">
+            <SearchBox
+              aria-label="Search adjustments"
+              value={search}
+              onChange={setSearch}
+              placeholder="Product, reference, reason or operator…"
+            />
+            <select
+              value={type}
+              aria-label="Filter movement type"
+              onChange={(e) => setType(e.target.value)}
+            >
+              <option value="">All movements</option>
+              {movementTypes.map(({ kind }) => (
+                <option key={kind} value={kind}>
+                  {titleCase(kind)}
+                </option>
+              ))}
+            </select>
+            {(search || type) && (
+              <button
+                className="link"
+                onClick={() => {
+                  setSearch("");
+                  setType("");
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+        <Table
+          key={JSON.stringify([search, type])}
+          rows={rows}
+          columns={[
+            {
+              key: "createdAt",
+              label: "Date & time",
+              render: (r: Row) => (
+                <div className="change-time">
+                  {date(r.createdAt)}
+                  <small>{time(r.createdAt)}</small>
+                </div>
+              ),
+            },
+            {
+              key: "reference",
+              label: "Movement",
+              render: (r: Row) => (
+                <>
+                  <b>{titleCase(lines(r)[0]?.type ?? "ADJUSTMENT")}</b>
+                  <small>{r.reference}</small>
+                </>
+              ),
+            },
+            {
+              key: "items",
+              label: "Product & packaging",
+              render: (r: Row) =>
+                lines(r).map((m) => (
+                  <div className="change-line" key={m.id}>
+                    {m.variant.product.name} · {m.variant.packageSize}
+                  </div>
+                )),
+            },
+            {
+              key: "quantity",
+              label: "Change",
+              render: (r: Row) =>
+                lines(r).map((m) => (
+                  <div
+                    key={m.id}
+                    className={
+                      "change-line mono " +
+                      (m.quantity < 0 ? "negative" : "positive")
+                    }
+                  >
+                    {m.quantity > 0 ? "+" : ""}
+                    {qty(m.quantity)}
+                  </div>
+                )),
+            },
+            {
+              key: "reason",
+              label: "Reason / operator",
+              render: (r: Row) => (
+                <div className="change-reason">
+                  {r.reason}
+                  <small>{operator(r)}</small>
+                </div>
+              ),
+            },
+          ]}
           actions={(r: Row) => (
             <Button
-              kind="text"
+              kind="small"
               onClick={() =>
-                setLedger(
-                  adjustments
-                    ? { reference: r.reference, name: r.reference }
-                    : r,
-                )
+                ledger({ reference: r.reference, name: r.reference })
               }
             >
               View ledger
             </Button>
           )}
           empty={{
-            title: "No stock records yet",
-            text: "Receive a purchase or record opening stock to begin.",
+            icon: ClipboardList,
+            title:
+              search || type
+                ? "No matching changes"
+                : "No stock adjustments yet",
+            text:
+              search || type
+                ? "Try a different search or movement type."
+                : "Choose a movement above to record your first change.",
           }}
         />
-      </Section>
+      </section>
+    </div>
+  );
+}
+function Inventory({ adjustments = false }: any) {
+  const { data: d, run, busy } = useApp();
+  const [ledger, setLedger] = useState<Row | null>(null);
+  const [show, setShow] = useState(false);
+  const [values, setValues] = useState<Row>({});
+  function start(kind: string, variantId?: number) {
+    setValues({
+      kind,
+      variantId: variantId ?? "",
+      quantity: 0,
+      reason: "",
+      targetVariantId: "",
+      targetQuantity: 1,
+    });
+    setShow(true);
+  }
+  const chosen = d.variants.find((v: Row) => v.id === +values.variantId);
+  return (
+    <>
+      {adjustments ? (
+        <AdjustmentLog start={start} ledger={setLedger} />
+      ) : (
+        <InventoryList start={start} ledger={setLedger} />
+      )}
       {ledger && (
         <Modal
           wide
@@ -3387,6 +5466,16 @@ function Inventory({ adjustments = false }: any) {
                 key: "type",
                 label: "MOVEMENT",
                 render: (m: Row) => titleCase(m.type),
+              },
+              {
+                key: "product",
+                label: "Product",
+                render: (m: Row) => (
+                  <div className="cell-title">
+                    {m.variant.product.name}
+                    <small>{m.variant.packageSize}</small>
+                  </div>
+                ),
               },
               { key: "reference", label: "REFERENCE", className: "mono" },
               {
@@ -3434,7 +5523,7 @@ function Inventory({ adjustments = false }: any) {
                 value={values.kind}
                 onChange={(e) => setValues({ ...values, kind: e.target.value })}
               >
-                {["ADJUSTMENT", "OPENING", "DAMAGE", "CONVERSION"].map((s) => (
+                {movementTypes.map(({ kind: s }) => (
                   <option key={s} value={s}>
                     {titleCase(s)}
                   </option>
@@ -3489,6 +5578,23 @@ function Inventory({ adjustments = false }: any) {
                 </Field>
               </>
             )}
+            {chosen && (
+              <div className="stock-preview">
+                <span>
+                  On hand <b>{qty(chosen.stock?.quantity || 0)}</b>
+                </span>
+                <ArrowRight size={17} />
+                <span>
+                  After change{" "}
+                  <b>
+                    {qty(
+                      (chosen.stock?.quantity || 0) +
+                        Math.round(+values.quantity * 1000),
+                    )}
+                  </b>
+                </span>
+              </div>
+            )}
             <Field label="Reason">
               <input
                 required
@@ -3507,962 +5613,6 @@ function Inventory({ adjustments = false }: any) {
               </Button>
             </div>
           </form>
-        </Modal>
-      )}
-    </>
-  );
-}
-function Studio() {
-  const { data: d, fmt, run, busy } = useApp();
-  const [tab, setTab] = useState("recipes"),
-    [edit, setEdit] = useState(false),
-    [color, setColor] = useState<Row | null>(null),
-    [batch, setBatch] = useState<Row | null>(null),
-    [history, setHistory] = useState<Row | null>(null),
-    [values, setValues] = useState<Row>({
-      recipeId: "",
-      multiplier: 1,
-      actualOutput: 1,
-      notes: "",
-    });
-  const recipe = d.recipes.find((r: Row) => r.id === +values.recipeId);
-  const estimate =
-    recipe?.materials.reduce(
-      (s: number, i: Row) =>
-        s +
-        Math.round(
-          ((d.variants.find((v: Row) => v.id === i.variantId)?.cost || 0) *
-            i.quantity *
-            +values.multiplier) /
-            1000,
-        ),
-      0,
-    ) || 0;
-  return (
-    <>
-      <div className="studio-banner">
-        <span>
-          <Palette size={35} strokeWidth={1.4} />
-        </span>
-        <div>
-          <h2>The art of a perfect mix.</h2>
-          <p>
-            Save your formulas. Mix with precision. Keep every batch traceable.
-          </p>
-        </div>
-        <Button
-          kind="primary"
-          onClick={() => {
-            setValues({
-              recipeId: d.recipes[0]?.id || "",
-              multiplier: 1,
-              actualOutput: (d.recipes[0]?.outputQuantity || 1000) / 1000,
-              notes: "",
-            });
-            setBatch({});
-          }}
-        >
-          <Plus size={17} />
-          Complete mixing batch
-        </Button>
-      </div>
-      <div className="page-toolbar">
-        <div className="tabs">
-          {[
-            ["recipes", "Saved formulas"],
-            ["batches", "Mixing batches"],
-            ["colors", "Color catalog"],
-          ].map(([value, label]) => (
-            <button
-              key={value}
-              className={tab === value ? "selected" : ""}
-              onClick={() => setTab(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <span className="toolbar-spacer" />
-        <Button onClick={() => setColor({})}>
-          <Plus size={16} />
-          Add color
-        </Button>
-        <Button kind="primary" onClick={() => setEdit(true)}>
-          <Plus size={16} />
-          Save formula
-        </Button>
-      </div>
-      {tab === "recipes" ? (
-        <div className="recipe-grid">
-          {d.recipes.map((r: Row) => (
-            <article className="recipe-card card" key={r.id}>
-              <div className="color-band" style={{ background: r.color.hex }} />
-              <div>
-                <Badge>{r.color.code}</Badge>
-                <h3>{r.name}</h3>
-                <p>
-                  {r.color.name} · {r.materials.length} ingredients
-                </p>
-                <div className="recipe-facts">
-                  <span>
-                    Output
-                    <b>
-                      {qty(r.outputQuantity)}{" "}
-                      {d.units.find((u: Row) => u.id === r.unitId)?.symbol}
-                    </b>
-                  </span>
-                  <span>
-                    Selling price / unit<b>{fmt(r.sellingPrice)}</b>
-                  </span>
-                </div>
-                <p className="muted">
-                  {r.notes || "Reusable manual mixing formula"}
-                </p>
-                <Button
-                  className="full"
-                  onClick={() => {
-                    setValues({
-                      recipeId: r.id,
-                      multiplier: 1,
-                      actualOutput: r.outputQuantity / 1000,
-                      notes: "",
-                    });
-                    setBatch(r);
-                  }}
-                >
-                  <Palette size={16} />
-                  Mix this formula
-                </Button>
-              </div>
-            </article>
-          ))}
-          {!d.recipes.length && (
-            <div className="card full">
-              <Empty
-                icon={Palette}
-                title="Your next shade starts here"
-                text="Add a color and save a formula. Saving recipes never changes stock."
-              />
-            </div>
-          )}
-        </div>
-      ) : tab === "colors" ? (
-        <div className="color-grid">
-          {d.colors.map((c: Row) => (
-            <button
-              className="color-card card"
-              key={c.id}
-              onClick={() => setColor(c)}
-            >
-              <span style={{ background: c.hex }} />
-              <b>{c.name}</b>
-              <small>
-                {c.code} · {c.hex}
-              </small>
-            </button>
-          ))}
-          {!d.colors.length && (
-            <Empty
-              icon={Palette}
-              title="Create your color catalog"
-              text="Name your shades and give each one a unique code."
-            />
-          )}
-        </div>
-      ) : (
-        <div className="card">
-          <Table
-            rows={d.batches}
-            columns={[
-              { key: "reference", label: "BATCH", className: "mono" },
-              {
-                key: "recipe",
-                label: "FORMULA",
-                render: (b: Row) => (
-                  <div className="cell-title">
-                    {b.recipe.name}
-                    <small>{b.recipe.color.name}</small>
-                  </div>
-                ),
-              },
-              {
-                key: "quantity",
-                label: "OUTPUT",
-                render: (b: Row) => qty(b.quantity),
-              },
-              {
-                key: "remaining",
-                label: "REMAINING",
-                render: (b: Row) => qty(b.outputVariant.stock?.quantity || 0),
-              },
-              {
-                key: "cost",
-                label: "INGREDIENT COST",
-                render: (b: Row) => fmt(b.cost),
-              },
-              { key: "operator", label: "OPERATOR" },
-              {
-                key: "createdAt",
-                label: "DATE",
-                render: (b: Row) => date(b.createdAt),
-              },
-            ]}
-            actions={(b: Row) => (
-              <Button kind="small" onClick={() => setHistory(b)}>
-                Formula snapshot
-              </Button>
-            )}
-            empty={{
-              title: "No completed mixes",
-              text: "Complete a batch to create saleable mixed paint.",
-              icon: Palette,
-            }}
-          />
-        </div>
-      )}
-      {edit && <RecipeForm onClose={() => setEdit(false)} />}
-      {color && (
-        <MasterEditor
-          entity="color"
-          record={color}
-          onClose={() => setColor(null)}
-        />
-      )}
-      {batch && (
-        <Modal
-          title="Complete mixing batch"
-          description="Ingredients will be deducted and output will become available in POS."
-          onClose={() => setBatch(null)}
-        >
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await run("batch", values, "Mixing batch completed");
-                setBatch(null);
-              } catch {}
-            }}
-          >
-            <Field label="Saved formula">
-              <select
-                required
-                value={values.recipeId}
-                onChange={(e) => {
-                  const r = d.recipes.find(
-                    (r: Row) => r.id === +e.target.value,
-                  );
-                  setValues({
-                    ...values,
-                    recipeId: +e.target.value,
-                    actualOutput: r.outputQuantity / 1000,
-                  });
-                }}
-              >
-                <option value="" disabled>
-                  Select formula
-                </option>
-                {d.recipes.map((r: Row) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <div className="form-grid">
-              <Field label="Ingredient multiplier">
-                <input
-                  type="number"
-                  min=".001"
-                  step=".001"
-                  value={values.multiplier}
-                  onChange={(e) =>
-                    setValues({ ...values, multiplier: e.target.value })
-                  }
-                />
-              </Field>
-              <Field label="Actual output quantity">
-                <input
-                  required
-                  type="number"
-                  min=".001"
-                  step=".001"
-                  value={values.actualOutput}
-                  onChange={(e) =>
-                    setValues({ ...values, actualOutput: e.target.value })
-                  }
-                />
-              </Field>
-            </div>
-            <div className="total-banner">
-              Ingredient cost<strong>{fmt(estimate)}</strong>
-            </div>
-            {recipe && (
-              <div className="ingredient-list">
-                {recipe.materials.map((i: Row) => {
-                  const v = d.variants.find((v: Row) => v.id === i.variantId);
-                  return (
-                    <p key={i.id}>
-                      <span>
-                        {titleCase(i.kind)} · {v?.product.name} ·{" "}
-                        {v?.packageSize}
-                      </span>
-                      <b>{qty(i.quantity * +values.multiplier)}</b>
-                    </p>
-                  );
-                })}
-              </div>
-            )}
-            <Field label="Batch notes">
-              <textarea
-                value={values.notes}
-                onChange={(e) =>
-                  setValues({ ...values, notes: e.target.value })
-                }
-              />
-            </Field>
-            <div className="form-actions">
-              <Button type="button" onClick={() => setBatch(null)}>
-                Cancel
-              </Button>
-              <Button kind="primary" disabled={busy}>
-                Complete batch
-              </Button>
-            </div>
-          </form>
-        </Modal>
-      )}
-      {history && (
-        <Modal title={history.reference} wide onClose={() => setHistory(null)}>
-          <div className="summary-strip">
-            <span>
-              Operator<strong>{history.operator}</strong>
-            </span>
-            <span>
-              Ingredient cost<strong>{fmt(history.cost)}</strong>
-            </span>
-            <span>
-              Output<strong>{qty(history.quantity)}</strong>
-            </span>
-          </div>
-          <Table
-            rows={JSON.parse(history.formula).materials}
-            columns={[
-              {
-                key: "name",
-                label: "INGREDIENT",
-                render: (i: Row) => i.variant.product.name,
-              },
-              { key: "kind", label: "ROLE" },
-              {
-                key: "quantity",
-                label: "FORMULA QUANTITY",
-                render: (i: Row) => qty(i.quantity),
-              },
-              {
-                key: "cost",
-                label: "HISTORICAL UNIT COST",
-                render: (i: Row) => fmt(i.variant.cost),
-              },
-            ]}
-          />
-          <p className="muted">{history.notes}</p>
-        </Modal>
-      )}
-    </>
-  );
-}
-function RecipeForm({ onClose }: any) {
-  const { data: d, run, busy } = useApp();
-  const [items, setItems] = useState<Row[]>([
-    { variantId: "", quantity: 1, kind: "BASE" },
-  ]);
-  return (
-    <Modal
-      title="Save mixing formula"
-      description="A formula is a plan. Stock is consumed only when a batch is completed."
-      onClose={onClose}
-      wide
-    >
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          try {
-            await run("recipe", {
-              ...Object.fromEntries(new FormData(e.currentTarget)),
-              materials: items,
-            });
-            onClose();
-          } catch {}
-        }}
-      >
-        <div className="form-grid">
-          <Field label="Formula name">
-            <input name="name" required />
-          </Field>
-          <Field label="Color / shade">
-            <select name="colorId" required defaultValue="">
-              <option value="" disabled>
-                Select color
-              </option>
-              {d.colors.map((c: Row) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} · {c.code}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Output product name">
-            <input name="outputName" required />
-          </Field>
-          <Field label="Formula output quantity">
-            <input
-              name="outputQuantity"
-              type="number"
-              min=".001"
-              step=".001"
-              defaultValue={1}
-              required
-            />
-          </Field>
-          <Field label="Output unit">
-            <select name="unitId">
-              {d.units.map((u: Row) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Selling price per output unit">
-            <input
-              name="sellingPrice"
-              type="number"
-              min="0"
-              step=".01"
-              defaultValue={0}
-              required
-            />
-          </Field>
-        </div>
-        <Lines items={items} setItems={setItems} materials />
-        <Field label="Formula notes">
-          <textarea name="notes" />
-        </Field>
-        <div className="form-actions">
-          <Button type="button" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button kind="primary" disabled={busy}>
-            Save reusable formula
-          </Button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-function Payments({ kind }: any) {
-  const { data: d, fmt, run, busy } = useApp();
-  const [show, setShow] = useState(false),
-    [search, setSearch] = useState(""),
-    [values, setValues] = useState<Row>({
-      partyId: "",
-      invoiceId: "",
-      amount: 0,
-      method: "Cash",
-      accountId: d.accounts[0]?.id,
-    });
-  const parties = kind === "customer" ? d.customers : d.suppliers;
-  const party = parties.find((p: Row) => p.id === +values.partyId);
-  const invoices = (kind === "customer" ? d.sales : d.purchases).filter(
-    (i: Row) =>
-      (kind === "customer" ? i.customerId : i.supplierId) === +values.partyId &&
-      i.outstanding > 0 &&
-      (kind === "customer" || i.status === "RECEIVED"),
-  );
-  const payments = parties
-    .flatMap((p: Row) => p.payments.map((i: Row) => ({ ...i, party: p.name })))
-    .sort((a: Row, b: Row) => b.id - a.id)
-    .filter((p: Row) =>
-      `${p.party} ${p.reference}`.toLowerCase().includes(search.toLowerCase()),
-    );
-  const owing = values.invoiceId
-    ? invoices.find((i: Row) => i.id === +values.invoiceId)?.outstanding || 0
-    : party
-      ? party.openingBalance -
-        sum(
-          party.payments.filter((p: Row) =>
-            kind === "customer" ? !p.saleId : !p.purchaseId,
-          ),
-          "amount",
-        )
-      : 0;
-  return (
-    <>
-      <div className="page-toolbar">
-        <SearchBox
-          value={search}
-          onChange={setSearch}
-          placeholder="Search name or payment reference…"
-        />
-        <span className="toolbar-spacer" />
-        <Button kind="primary" onClick={() => setShow(true)}>
-          <Plus size={17} />
-          Record {kind === "customer" ? "collection" : "payment"}
-        </Button>
-      </div>
-      <div className="stats-grid three">
-        <Stat
-          label="Total outstanding"
-          value={fmt(sum(parties, "balance"))}
-          caption={`${parties.filter((p: Row) => p.balance > 0).length} ${kind === "customer" ? "customers" : "suppliers"} with balances`}
-          icon={Wallet}
-        />
-        <Stat
-          label="Today’s payments"
-          value={fmt(
-            sum(
-              payments.filter((p: Row) => date(p.createdAt) === TODAY()),
-              "amount",
-            ),
-          )}
-          caption="Recorded cash, bank, and card payments"
-          icon={kind === "customer" ? ArrowDownLeft : ArrowUpRight}
-        />
-      </div>
-      <div className="card">
-        <Table
-          rows={payments}
-          columns={[
-            { key: "reference", label: "REFERENCE", className: "mono" },
-            {
-              key: "createdAt",
-              label: "DATE",
-              render: (p: Row) => date(p.createdAt),
-            },
-            { key: "party", label: kind.toUpperCase() },
-            {
-              key: "method",
-              label: "METHOD",
-              render: (p: Row) => <Badge>{p.method}</Badge>,
-            },
-            {
-              key: "amount",
-              label: "AMOUNT",
-              render: (p: Row) => fmt(p.amount),
-            },
-          ]}
-          empty={{
-            title: "No payments recorded",
-            text: "Payments settle existing balances and never create new sales or expenses.",
-            icon: Wallet,
-          }}
-        />
-      </div>
-      {show && (
-        <Modal
-          title={
-            kind === "customer"
-              ? "Record customer collection"
-              : "Record supplier payment"
-          }
-          onClose={() => setShow(false)}
-        >
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await run("payment", {
-                  ...values,
-                  kind,
-                  invoiceId: values.invoiceId ? +values.invoiceId : undefined,
-                });
-                setShow(false);
-                setValues({ ...values, amount: 0 });
-              } catch {}
-            }}
-          >
-            <Field label={titleCase(kind)}>
-              <select
-                required
-                value={values.partyId}
-                onChange={(e) =>
-                  setValues({
-                    ...values,
-                    partyId: +e.target.value,
-                    invoiceId: "",
-                  })
-                }
-              >
-                <option value="" disabled>
-                  Select {kind}
-                </option>
-                {parties.map((p: Row) => (
-                  <option value={p.id} key={p.id}>
-                    {p.name} · {fmt(p.balance)}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Apply payment against">
-              <select
-                value={values.invoiceId}
-                onChange={(e) =>
-                  setValues({ ...values, invoiceId: e.target.value })
-                }
-              >
-                <option value="">Opening balance</option>
-                {invoices.map((i: Row) => (
-                  <option value={i.id} key={i.id}>
-                    {i.number} · {fmt(i.outstanding)} due
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <div className="total-banner">
-              Amount outstanding<strong>{fmt(owing)}</strong>
-            </div>
-            <Field label="Payment amount">
-              <input
-                type="number"
-                min=".01"
-                step=".01"
-                max={owing / 100}
-                required
-                value={values.amount}
-                onChange={(e) =>
-                  setValues({ ...values, amount: e.target.value })
-                }
-              />
-            </Field>
-            <AccountFields values={values} setValues={setValues} />
-            <div className="form-actions">
-              <Button type="button" onClick={() => setShow(false)}>
-                Cancel
-              </Button>
-              <Button kind="primary" disabled={busy}>
-                Record payment
-              </Button>
-            </div>
-          </form>
-        </Modal>
-      )}
-    </>
-  );
-}
-function Expenses() {
-  const { data: d, fmt, run } = useApp();
-  const [show, setShow] = useState(false),
-    [search, setSearch] = useState("");
-  return (
-    <>
-      <div className="page-toolbar">
-        <SearchBox
-          value={search}
-          onChange={setSearch}
-          placeholder="Search category or description…"
-        />
-        <span className="toolbar-spacer" />
-        <Badge>{fmt(sum(d.expenses, "amount"))} total</Badge>
-        <Button kind="primary" onClick={() => setShow(true)}>
-          <Plus size={17} />
-          Record expense
-        </Button>
-      </div>
-      <div className="card">
-        <Table
-          rows={d.expenses.filter((r: Row) =>
-            `${r.category} ${r.description}`
-              .toLowerCase()
-              .includes(search.toLowerCase()),
-          )}
-          columns={[
-            {
-              key: "createdAt",
-              label: "DATE",
-              render: (r: Row) => date(r.createdAt),
-            },
-            {
-              key: "category",
-              label: "CATEGORY",
-              render: (r: Row) => <Badge>{r.category}</Badge>,
-            },
-            { key: "description", label: "DESCRIPTION" },
-            {
-              key: "accountId",
-              label: "ACCOUNT",
-              render: (r: Row) =>
-                d.accounts.find((a: Row) => a.id === r.accountId)?.name,
-            },
-            {
-              key: "amount",
-              label: "AMOUNT",
-              render: (r: Row) => fmt(r.amount),
-            },
-          ]}
-          empty={{
-            title: "Your expense book is ready",
-            text: "Record rent, electricity, salaries, and other operating expenses.",
-            icon: Wallet,
-          }}
-        />
-      </div>
-      {show && (
-        <Modal title="Record expense" onClose={() => setShow(false)}>
-          <DynamicForm
-            definitions={[
-              {
-                key: "category",
-                label: "Category",
-                type: "select",
-                options: [
-                  "Rent",
-                  "Electricity",
-                  "Salaries",
-                  "Transport",
-                  "Maintenance",
-                  "Other",
-                ],
-              },
-              { key: "description", label: "Description", required: true },
-              {
-                key: "amount",
-                label: "Amount",
-                type: "number",
-                required: true,
-              },
-              {
-                key: "accountId",
-                label: "Paid from",
-                type: "select",
-                options: options(d.accounts),
-                required: true,
-              },
-            ]}
-            onClose={() => setShow(false)}
-            onSubmit={async (values: Row) => {
-              await run("expense", values);
-              setShow(false);
-            }}
-          />
-        </Modal>
-      )}
-    </>
-  );
-}
-function Accounts() {
-  const { data: d, fmt, run } = useApp();
-  const [edit, setEdit] = useState<Row | null>(null),
-    [show, setShow] = useState(""),
-    [account, setAccount] = useState(""),
-    [tab, setTab] = useState("cashbook");
-  const tx = d.accounts
-    .flatMap((a: Row) =>
-      (a.transactions || []).map((t: Row) => ({ ...t, account: a.name })),
-    )
-    .sort((a: Row, b: Row) => b.id - a.id)
-    .filter((t: Row) => !account || t.accountId === +account);
-  return (
-    <>
-      <div className="page-toolbar">
-        <span className="muted">
-          Total account balance{" "}
-          <b className="strong">{fmt(sum(d.accounts, "balance"))}</b>
-        </span>
-        <span className="toolbar-spacer" />
-        <Button onClick={() => setShow("transfer")}>
-          <ArrowLeftRight size={16} />
-          Transfer funds
-        </Button>
-        <Button onClick={() => setShow("closing")}>
-          <CheckCircle2 size={16} />
-          Daily closing
-        </Button>
-        <Button kind="primary" onClick={() => setEdit({})}>
-          <Plus size={16} />
-          Add account
-        </Button>
-      </div>
-      <div className="stats-grid">
-        {d.accounts.map((a: Row) => (
-          <div key={a.id} className="account-card card">
-            <div>
-              <span className="stat-icon">
-                <Wallet size={20} />
-              </span>
-              <Badge>{a.type}</Badge>
-            </div>
-            <h3>{a.name}</h3>
-            <strong>{fmt(a.balance)}</strong>
-            <p>Opening balance: {fmt(a.openingBalance)}</p>
-          </div>
-        ))}
-      </div>
-      <div className="page-toolbar">
-        <div className="tabs">
-          <button
-            className={tab === "cashbook" ? "selected" : ""}
-            onClick={() => setTab("cashbook")}
-          >
-            Cashbook
-          </button>
-          <button
-            className={tab === "closings" ? "selected" : ""}
-            onClick={() => setTab("closings")}
-          >
-            Daily closings
-          </button>
-        </div>
-        <span className="toolbar-spacer" />
-        <select
-          className="compact"
-          value={account}
-          onChange={(e) => setAccount(e.target.value)}
-        >
-          <option value="">All accounts</option>
-          {d.accounts.map((a: Row) => (
-            <option value={a.id} key={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="card">
-        <Table
-          rows={
-            tab === "cashbook"
-              ? tx
-              : d.closings.filter(
-                  (c: Row) => !account || c.accountId === +account,
-                )
-          }
-          columns={
-            tab === "cashbook"
-              ? [
-                  {
-                    key: "createdAt",
-                    label: "DATE",
-                    render: (r: Row) =>
-                      `${date(r.createdAt)} ${time(r.createdAt)}`,
-                  },
-                  { key: "account", label: "ACCOUNT" },
-                  {
-                    key: "type",
-                    label: "TYPE",
-                    render: (r: Row) => titleCase(r.type),
-                  },
-                  { key: "reference", label: "REFERENCE", className: "mono" },
-                  {
-                    key: "amount",
-                    label: "CASH MOVEMENT",
-                    render: (r: Row) => (
-                      <b className={r.amount < 0 ? "negative" : "positive"}>
-                        {r.amount > 0 ? "+" : ""}
-                        {fmt(r.amount)}
-                      </b>
-                    ),
-                  },
-                ]
-              : [
-                  { key: "date", label: "DATE" },
-                  {
-                    key: "accountId",
-                    label: "ACCOUNT",
-                    render: (r: Row) =>
-                      d.accounts.find((a: Row) => a.id === r.accountId)?.name,
-                  },
-                  {
-                    key: "expected",
-                    label: "EXPECTED",
-                    render: (r: Row) => fmt(r.expected),
-                  },
-                  {
-                    key: "counted",
-                    label: "COUNTED",
-                    render: (r: Row) => fmt(r.counted),
-                  },
-                  {
-                    key: "variance",
-                    label: "VARIANCE",
-                    render: (r: Row) => (
-                      <Badge tone={r.variance ? "amber" : ""}>
-                        {fmt(r.variance)}
-                      </Badge>
-                    ),
-                  },
-                ]
-          }
-          empty={{
-            title: "No account activity yet",
-            text: "Sales, collections, purchases, and expenses appear automatically.",
-            icon: Wallet,
-          }}
-        />
-      </div>
-      {edit && (
-        <MasterEditor
-          entity="cashAccount"
-          record={edit}
-          onClose={() => setEdit(null)}
-        />
-      )}
-      {show && (
-        <Modal
-          title={
-            show === "transfer"
-              ? "Transfer between accounts"
-              : "Close an account for today"
-          }
-          onClose={() => setShow("")}
-        >
-          <DynamicForm
-            definitions={
-              show === "transfer"
-                ? [
-                    {
-                      key: "fromId",
-                      label: "From account",
-                      type: "select",
-                      options: options(d.accounts),
-                    },
-                    {
-                      key: "toId",
-                      label: "To account",
-                      type: "select",
-                      options: options(d.accounts),
-                    },
-                    {
-                      key: "amount",
-                      label: "Amount",
-                      type: "number",
-                      required: true,
-                    },
-                    {
-                      key: "description",
-                      label: "Description",
-                      required: true,
-                    },
-                  ]
-                : [
-                    {
-                      key: "accountId",
-                      label: "Account",
-                      type: "select",
-                      options: options(d.accounts),
-                    },
-                    {
-                      key: "counted",
-                      label: "Counted closing balance",
-                      type: "number",
-                      required: true,
-                    },
-                  ]
-            }
-            onClose={() => setShow("")}
-            onSubmit={async (values: Row) => {
-              await run(show, values);
-              setShow("");
-            }}
-          />
         </Modal>
       )}
     </>
@@ -4489,7 +5639,7 @@ const reportNames = [
   "Mixing batch costs",
 ];
 function Reports() {
-  const { run, fail, busy } = useApp();
+  const { data, run, fail, busy } = useApp();
   const [params, setParams] = useState({
       name: "Daily sales",
       from: TODAY().slice(0, 7) + "-01",
@@ -4505,7 +5655,7 @@ function Reports() {
   }
   useEffect(() => {
     generate();
-  }, []);
+  }, [data.sales]);
   return (
     <>
       <div className="report-layout">
@@ -4628,6 +5778,231 @@ function Reports() {
     </>
   );
 }
+function PaperOptions() {
+  return (
+    <>
+      <option value="A5">A5 portrait (148 × 210 mm)</option>
+      <option value="A4">A4 invoice</option>
+      <option value="80">80 mm thermal</option>
+      <option value="58">58 mm thermal</option>
+    </>
+  );
+}
+function BillingSettings() {
+  const { data, run, busy, fail } = useApp();
+  const settings = data.settings;
+  const [printerName, setPrinter] = useState<string>(
+    settings.printerName || "",
+  );
+  const [paperSize, setPaper] = useState(settings.paperSize || "A5");
+  const [autoPrint, setAutoPrint] = useState(settings.autoPrint === "true");
+  const [printCopies, setCopies] = useState(settings.printCopies || "1");
+  const [printers, setPrinters] = useState<Row[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  async function refresh() {
+    setLoading(true);
+    setError("");
+    try {
+      setPrinters(await call("printers"));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    refresh();
+  }, []);
+  const missing = printerName && !printers.some((p) => p.name === printerName);
+  const options = {
+    printerName,
+    paperSize,
+    printCopies,
+    autoPrint: String(Boolean(printerName) && autoPrint),
+  };
+  return (
+    <Section
+      title="Billing & printing"
+      action={
+        <Button
+          onClick={() =>
+            call("printerSetup").catch((e: any) => fail(e.message))
+          }
+        >
+          Add printer in Windows
+        </Button>
+      }
+    >
+      <form
+        className="settings-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run("billing", options, "Billing settings saved").catch(() => {});
+        }}
+      >
+        <div className="printer-picker">
+          <Field label="Invoice printer">
+            <select
+              value={printerName}
+              onChange={(e) => setPrinter(e.target.value)}
+            >
+              <option value="">Choose in Windows each time</option>
+              {missing && (
+                <option value={printerName}>{printerName} (unavailable)</option>
+              )}
+              {printers.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Button type="button" disabled={loading} onClick={refresh}>
+            <RefreshCw size={16} />
+            Refresh
+          </Button>
+        </div>
+        {error && <p className="error">{error}</p>}
+        <label className="check-label">
+          <input
+            type="checkbox"
+            checked={Boolean(printerName) && autoPrint}
+            disabled={!printerName}
+            onChange={(e) => setAutoPrint(e.target.checked)}
+          />
+          Print automatically after each sale
+        </label>
+        <p className="printer-help">
+          {loading
+            ? "Checking Windows printers…"
+            : missing
+              ? "Select an available printer or refresh the list."
+              : printerName
+                ? "Print sends the bill directly to this printer."
+                : "Choose a printer and confirm each bill in the Windows print dialog."}
+        </p>
+        <div className="form-grid">
+          <Field label="Default paper size">
+            <select
+              value={paperSize}
+              onChange={(e) => setPaper(e.target.value)}
+            >
+              <PaperOptions />
+            </select>
+          </Field>
+          <Field label="Copies per invoice">
+            <select
+              value={printCopies}
+              onChange={(e) => setCopies(e.target.value)}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <div className="form-actions">
+          <Button
+            type="button"
+            disabled={busy || loading || !!missing}
+            onClick={() =>
+              run("testPrint", options, "Test page sent").catch(() => {})
+            }
+          >
+            <Printer size={16} />
+            Print test page
+          </Button>
+          <Button
+            type="submit"
+            kind="primary"
+            disabled={busy || loading || !!missing}
+          >
+            Save billing settings
+          </Button>
+        </div>
+      </form>
+    </Section>
+  );
+}
+function CashierAccounts() {
+  const { data, run } = useApp();
+  const [editing, setEditing] = useState<Row | null>(null);
+  const role = data.roles.find((r: Row) => r.name === "Cashier");
+  const close = () => setEditing(null);
+  return (
+    <Section
+      title="Cashiers"
+      action={
+        <div className="flex gap-2">
+          <Button onClick={() => run("openCashier", {}, "").catch(() => {})}>
+            <ShoppingCart size={16} /> Open Cashier POS
+          </Button>
+          <Button
+            kind="primary"
+            disabled={!role}
+            onClick={() => setEditing({})}
+          >
+            Add cashier
+          </Button>
+        </div>
+      }
+    >
+      <Table
+        rows={data.users.filter((u: Row) => u.roleId === role?.id)}
+        columns={[
+          { key: "name", label: "NAME" },
+          { key: "username", label: "USERNAME" },
+          {
+            key: "active",
+            label: "STATUS",
+            render: (u: Row) => (u.active ? "Active" : "Disabled"),
+          },
+        ]}
+        actions={(u: Row) => (
+          <Button onClick={() => setEditing(u)}>Edit</Button>
+        )}
+      />
+      {editing && (
+        <Modal
+          title={editing.id ? "Edit cashier" : "Add cashier"}
+          onClose={close}
+        >
+          <DynamicForm
+            initial={editing}
+            onClose={close}
+            definitions={[
+              { key: "name", label: "Name", required: true },
+              { key: "username", label: "Username", required: true },
+              {
+                key: "password",
+                label: "Password",
+                type: "password",
+                required: !editing.id,
+                hint: editing.id
+                  ? "Leave blank to keep the current password, or enter at least 10 characters."
+                  : "At least 10 characters",
+              },
+              { key: "active", label: "Active", type: "checkbox" },
+            ]}
+            onSubmit={async (values: Row) => {
+              await run(
+                "saveMaster",
+                {
+                  entity: "user",
+                  values: { ...values, id: editing.id, roleId: role.id },
+                },
+                "Cashier saved",
+              );
+              close();
+            }}
+          />
+        </Modal>
+      )}
+    </Section>
+  );
+}
+
 function Preferences() {
   const { data: d, run, busy, fmt, can } = useApp();
   const [tab, setTab] = useState(can("settings") ? "store" : "backup"),
@@ -4639,13 +6014,23 @@ function Preferences() {
     <>
       <div className="page-toolbar">
         <div className="tabs">
-          {["store", "units", "pricing", "backup", "audit"]
+          {[
+            "store",
+            "billing",
+            "units",
+            "pricing",
+            "cashiers",
+            "backup",
+            "audit",
+          ]
             .filter((t) =>
-              t === "backup"
-                ? can("backup")
-                : ["units", "pricing"].includes(t)
-                  ? can("catalog")
-                  : can("settings"),
+              t === "cashiers"
+                ? can("users")
+                : t === "backup"
+                  ? can("backup")
+                  : ["units", "pricing"].includes(t)
+                    ? can("catalog")
+                    : can("settings"),
             )
             .map((t) => (
               <button
@@ -4657,8 +6042,10 @@ function Preferences() {
                   (
                     {
                       store: "Store & preferences",
+                      billing: "Billing & printing",
                       units: "Units",
                       pricing: "Customer prices",
+                      cashiers: "Cashiers",
                       backup: "Backup & restore",
                       audit: "Audit log",
                     } as Row
@@ -4673,6 +6060,8 @@ function Preferences() {
           Quick guide
         </Button>
       </div>
+      {tab === "cashiers" && can("users") && <CashierAccounts />}
+      {tab === "billing" && <BillingSettings />}
       {tab === "store" && (
         <Section
           title="Your store, your identity"
@@ -4837,10 +6226,7 @@ function Preferences() {
                 </Button>
               </div>
             </Section>
-            <Section
-              title="Backup location & restore"
-              subtitle="Choose a reliable location on this computer or an attached drive."
-            >
+            <Section title="Backup location & restore">
               <p className="path-display">
                 {s.backupDirectory ||
                   "Default: Windows application data / PaintPro / backups"}
@@ -4959,8 +6345,9 @@ function Preferences() {
             <h3>1. Configure your store</h3>
             <p>
               Set your shop name, currency, contact details, and logo. Add
-              brands, categories, products, and a packaging variant for each
-              size. Enter the actual capacity for each package.
+              categories, products with optional brand names, and a packaging
+              variant for each size. Choose the invoice printer and paper size
+              in Billing & printing.
             </p>
             <h3>2. Bring stock into the store</h3>
             <p>
@@ -4970,28 +6357,21 @@ function Preferences() {
             </p>
             <h3>3. Make a sale</h3>
             <p>
-              Press F2, scan a barcode or select products, and choose retail or
-              wholesale pricing. Select a customer for credit, enter the amount
-              paid, and complete the sale with F9. Preview and print A4, 58 mm,
-              or 80 mm invoices.
+              Press F2, find products by name, and choose retail or wholesale
+              pricing. Select a customer for credit, enter the amount paid, and
+              complete the sale with F9. Preview and print A5, A4, 58 mm, or 80
+              mm invoices.
             </p>
-            <h3>4. Create a manual mix</h3>
+            <h3>4. Udhaar &amp; Loans</h3>
             <p>
-              Add a shade, save a formula, then complete a batch with actual
-              output. The ingredients are deducted and the unique batch appears
-              in POS. Every sale tracks its remaining quantity.
+              Choose Customers to collect money owed to the store or Suppliers
+              to pay your dues. Open Statement for the full history.
             </p>
-            <h3>5. Keep accounts current</h3>
-            <p>
-              Record collections and supplier payments against an invoice or
-              opening balance. Record operating expenses separately. Review
-              reports and close cash accounts each day.
-            </p>
-            <h3>6. Protect your data</h3>
+            <h3>5. Protect your data</h3>
             <p>
               Back up daily and keep an additional copy on an external drive.
-              Store your administrator password safely. Use staff accounts and
-              sign out when leaving the workstation.
+              Store your administrator password safely and sign out when leaving
+              the workstation.
             </p>
           </div>
         </Modal>

@@ -4,8 +4,8 @@
 
 1. Launch PaintPro. Create your own administrator username and a password of at least 10 characters. Keep this password in a safe place.
 2. In Settings, enter shop identity, currency, contact details, logo and receipt footer. Changing the currency code changes display; it does not convert existing financial amounts. Set the currency before recording transactions.
-3. Add your brands and categories. Create products with unique SKUs, then add each packaging size separately.
-4. Enter purchase cost, retail and wholesale prices, minimum stock and a unique barcode for each packaging variant. An empty barcode field generates a Code 128-compatible identifier.
+3. Add categories. Enter the product name and optional brand under Products, then add each packaging size separately.
+4. Enter purchase cost, retail and wholesale prices, and minimum stock for each packaging variant.
 5. Set actual package capacity in the unit's base measurement. A 20-liter bucket has capacity 20; a 16-liter bucket has capacity 16. Never use the word “bucket” as a capacity assumption.
 6. Create suppliers and customers. Enter opening balances once. Set a customer's credit limit before making credit sales; zero permits only fully paid sales. Add staff with the appropriate roles.
 
@@ -19,23 +19,25 @@ Opening inventory is valued using the purchase cost entered on its variant. Purc
 
 Create a supplier, then use Purchases → New purchase. Select products, quantities, costs, any discount and additional charges. Record the amount paid and its account, or leave it at zero for supplier credit.
 
-Choose **Purchase order** when the goods have not arrived. Orders do not change stock or supplier debt. Click **Receive** once the goods arrive. Orders cannot be received twice. Payments against received invoices are recorded under Supplier Payments.
+Choose **Purchase order** when the goods have not arrived. Orders do not change stock or supplier debt. Click **Receive** once the goods arrive. Orders cannot be received twice. Enter the amount paid when receiving a purchase.
 
 ## Sell at the counter
 
 1. Press **F2** to open POS.
-2. Click a product or scan a barcode into the search box. USB scanners should operate as keyboard devices and send Enter after the barcode.
+2. Search by product name or brand. Click the correct size, or press Enter when only one result matches.
 3. Adjust quantities. Choose retail or wholesale pricing. A customer-specific price takes precedence over either mode.
 4. Select a customer for partial or credit sales. Walk-in sales must be fully paid.
 5. Authorized staff can enter a fixed currency discount. Select cash, bank transfer or card and the matching account. PaintPro records the payment; it does not connect to a card terminal or banking gateway.
 6. Enter the amount received or click **Pay in full**. Press **F9** or click Complete sale.
-7. Choose A4, 58 mm or 80 mm in the invoice preview. Save a PDF or print using the Windows printer dialog. Reprint through Sales History.
+7. Choose A4, 58 mm or 80 mm in the invoice preview. Save a PDF or print. Under **Settings → Billing & printing**, select the Windows print dialog or a specific printer for direct printing. Choose the default paper size and copies, print a test page, then save. To install a printer, choose **Add printer in Windows**, finish setup, then click **Refresh**. Reprint through Sales History.
 
 The system rejects insufficient stock by default. Only managers and administrators can use an explicitly enabled stock override. If a transaction fails, its financial and inventory changes are rolled back together.
 
 ## Collect customer debt and pay suppliers
 
-Open Customer Payments or Supplier Payments. Choose the party and the original invoice, or choose Opening balance to settle starting debt. Enter an amount no greater than the amount outstanding and select the account. Multiple payments can settle one invoice. Collections do not add sales revenue; supplier settlements do not create operating expenses.
+In **Udhaar & Loans**, choose **Customer Udhaar** or **Supplier Udhaar**. Click **Collect** or **Pay** beside the name. Choose the invoice or opening balance. Enter an amount no greater than the amount outstanding and select the account. Multiple payments can settle one invoice. Collections do not add sales revenue; supplier settlements do not create operating expenses.
+
+Use **Lend to customer** or **Borrow from supplier** to record money separately from invoices. For repayments choose **Cash loan** under **Apply to**. Select **All balances** to find settled accounts.
 
 Use the Statement action on a customer or supplier to see charges, payments, returns, refunds and the running balance.
 
@@ -57,6 +59,14 @@ Open the original invoice in Sales History or Purchases. Click Return items and 
 Mark damaged customer returns so they do not become saleable stock. Undamaged returns restore stock. Purchase returns deduct stock and reduce supplier debt or record the supplier refund.
 
 For an exchange, choose Exchange on the original sales invoice. Select returned items and replacement products. The return and replacement sale commit together. The return refund and replacement payment are separate cashbook entries; enter the actual replacement payment and use the correct account. If either part fails, neither is saved.
+
+## Correct a mistaken payment or expense
+
+Managers and administrators can use **Reverse** on Customer Payments, Supplier Payments, or Expenses. Select the original positive entry, enter a reason, and confirm. PaintPro keeps the original, creates an equal and opposite entry dated now, marks both entries in history, and adjusts the original account and any invoice/opening balance together. Sales revenue, inventory, and purchase totals stay unchanged. Expense reversals offset the expense in profit reports.
+
+An entry can be reversed once. Reversal entries cannot be reversed. A payment already used to fund a refund cannot be reversed if doing so would leave the refunded amount without a payment. Walk-in sale payments must be corrected through the original invoice return workflow, because they have no customer debt account. Cashiers cannot reverse entries.
+
+A reversal corrects recorded books; it does not initiate an actual bank/card refund. After reversing a mistaken entry, record the correct payment or expense if appropriate.
 
 ## Inventory control
 
@@ -82,7 +92,7 @@ Gross profit is net sales after returns less historical cost of goods sold. Net 
 
 PaintPro makes a verified daily backup while running. Use Settings → Backup & restore for a manual backup, external/USB copy, backup directory and history. Managed retention applies to the automatic/manual files generated in that folder; separately chosen USB files and pre-restore safety backups are retained.
 
-Keep an external copy and periodically practice restoring into a separate test installation. To restore, choose a backup with the same database migration version and confirm the native warning dialog. A safety backup is created first. You are signed out after restoration.
+Keep an external copy and periodically practice restoring into a separate test installation. To restore, choose a backup from this application version or a supported earlier version and confirm the native warning dialog. A safety backup is created first. Older databases are migrated before the restore completes; if migration fails, the current store is reinstated. Newer or incompatible backups are rejected. You are signed out after a successful restoration.
 
 Do not remove a USB drive during a backup. Do not manually replace or copy the active database while PaintPro is open. If the database cannot open or pass integrity checks, retain the files and application log for technical support.
 
@@ -98,9 +108,9 @@ Passwords use salted scrypt hashes. Use a separate Windows account and operating
 
 Practice on a separate test data directory before entering live records:
 
-- Create two brands, several products and different package capacities.
+- Create products with two different brand names and different package capacities.
 - Enter opening stock and receive a purchase, then inspect the ledger.
-- Scan a printed barcode and complete retail and wholesale sales.
+- Search for a product by name and complete retail and wholesale sales.
 - Record a partial sale and two collections; reconcile the statement.
 - Create a formula without changing stock, complete a batch and sell part of it.
 - Return an item, process an exchange and inspect both stock and cashbook.

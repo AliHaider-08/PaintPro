@@ -1,0 +1,212 @@
+import { build } from "esbuild";
+import { chromium } from "playwright";
+import { createRequire } from "node:module";
+import { access, mkdir } from "node:fs/promises";
+import path from "node:path";
+import assert from "node:assert/strict";
+const root = process.cwd(),
+  directory = path.join(root, "test-results", "renderer-" + Date.now());
+await mkdir(directory, { recursive: true });
+await mkdir(path.join(root, ".data"), { recursive: true });
+await build({
+  entryPoints: ["tests/renderer-server.ts"],
+  outfile: ".data/renderer-server.cjs",
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  external: ["../generated/prisma"],
+});
+const { startRendererFixture } = createRequire(import.meta.url)(
+  path.join(root, ".data/renderer-server.cjs"),
+);
+const fixture = await startRendererFixture(root, directory);
+let browser, page;
+const errors = [];
+try {
+  const candidates = process.env.PAINTPRO_BROWSER_PATH
+    ? [process.env.PAINTPRO_BROWSER_PATH]
+    : [
+        "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+      ];
+  let executablePath;
+  for (const candidate of candidates) {
+    try {
+      await access(candidate);
+      executablePath = candidate;
+      break;
+    } catch {}
+  }
+  if (!executablePath)
+    throw Error(
+      "Set PAINTPRO_BROWSER_PATH to a local Chromium browser executable",
+    );
+  browser = await chromium.launch({ executablePath, headless: true });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+  });
+  await context.addInitScript((token) => {
+    window.paintpro = {
+      call: async (action, payload = {}) => {
+        const response = await fetch("/bridge", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-test-token": token,
+          },
+          body: JSON.stringify({ action, payload }),
+        });
+        const result = await response.json();
+        if (!result.ok) throw Error(result.error);
+        return result.data;
+      },
+    };
+  }, fixture.token);
+  page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(fixture.url);
+  await page.locator(".sidebar").waitFor();
+  const call = (action, payload = {}) =>
+    page.evaluate(
+      ({ action, payload }) => window.paintpro.call(action, payload),
+      { action, payload },
+    );
+  async function checkNavigation() {
+    for (const name of [
+      "Customer Payments",
+      "Supplier Payments",
+      "Accounts",
+      "Expenses",
+      "Staff Management",
+    ]) {
+      assert.equal(
+        await page
+          .locator(".sidebar nav")
+          .getByRole("button", { name, exact: true })
+          .count(),
+        0,
+        name,
+      );
+    }
+  }
+  await checkNavigation();
+  const state = await call("snapshot");
+  assert.equal(state.sales[0].outstanding, 20000);
+  assert.equal(state.purchases[0].outstanding, 8000);
+  assert.equal(state.sales[0].total, 30000);
+  assert.equal(state.variants[0].stock.quantity, 10000);
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await page.screenshot({
+    path: path.join(directory, "dashboard.png"),
+    fullPage: true,
+  });
+  assert.equal(state.newCustomers, 1);
+  for (const [width, height] of [
+    [1672, 900],
+    [1350, 681],
+    [1100, 700],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.screenshot({
+      path: path.join(directory, "dashboard-" + width + ".png"),
+    });
+    assert(
+      await page
+        .locator(".dashboard-grid")
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().bottom <=
+            document.querySelector(".store-footer").getBoundingClientRect()
+              .top +
+              1,
+        ),
+    );
+  }
+  await page.getByLabel("Sales period").selectOption("30");
+  assert.equal(await page.locator(".chart-point").count(), 30);
+  await page.getByLabel("Sales period").selectOption("7");
+  assert.equal(await page.locator(".chart-point").count(), 7);
+  const quick = (name) =>
+    page
+      .locator(".quick-actions")
+      .getByRole("button", { name, exact: true })
+      .click();
+  const home = () =>
+    page.locator(".sidebar").getByRole("button", { name: "Dashboard" }).click();
+  await quick("Add Product");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  for (const [action, title] of [
+    ["New Sale", "Point of Sale"],
+    ["View Reports", "Reports"],
+    ["Settings", "Settings"],
+  ]) {
+    await quick(action);
+    await page.getByRole("heading", { level: 1, name: title }).waitFor();
+    await home();
+  }
+  await page.locator(".global-search input").fill("QA Paint");
+  await page.getByRole("heading", { level: 1, name: "Products" }).waitFor();
+  await page.getByText("QA Paint", { exact: true }).first().waitFor();
+  await home();
+  await call("logout");
+  await page.reload();
+  await page.locator("input[name=username]").fill("cashier");
+  await page.locator("input[name=password]").fill("qa-cashier-123");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.locator(".pos-shell .pos-layout").waitFor();
+  assert.deepEqual(
+    await page.locator(".sidebar nav button").allTextContents(),
+    ["POS"],
+  );
+  await page
+    .locator(".sidebar")
+    .getByRole("button", { name: "POS", exact: true })
+    .click();
+  await page.locator(".global-search input").fill("QA");
+  assert.equal(await page.locator(".pos-search input").inputValue(), "QA");
+  await page.locator(".global-search input").clear();
+  await page.locator(".pos-banner").waitFor();
+  assert.equal(await page.locator("#discount").count(), 0);
+  const denied = await page.evaluate(async () => {
+    try {
+      await window.paintpro.call("reverse", {
+        kind: "customer",
+        id: 1,
+        reason: "Unauthorized",
+      });
+      return false;
+    } catch (e) {
+      return e.message.includes("permission");
+    }
+  });
+  assert.equal(denied, true);
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.locator(".signin").waitFor();
+  assert.deepEqual(errors, []);
+  console.log(
+    JSON.stringify(
+      {
+        passed: true,
+        checks: [
+          "dashboard layouts, sales periods, quick actions and search",
+          "admin and cashier navigation",
+          "cashier restriction",
+        ],
+        artifacts: directory,
+      },
+      null,
+      2,
+    ),
+  );
+} catch (e) {
+  if (page)
+    await page
+      .screenshot({ path: path.join(directory, "failure.png"), fullPage: true })
+      .catch(() => {});
+  throw e;
+} finally {
+  if (browser) await browser.close();
+  await fixture.stop();
+}

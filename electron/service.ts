@@ -16,8 +16,24 @@ import {
   assert,
   paymentSchema,
 } from "./validation";
+import { reverseFinancialEntry } from "./financial-corrections";
 type Tx = Prisma.TransactionClient;
 export type Row = Record<string, any>;
+export const billingSchema = z.object({
+  printerName: z.string().max(512).default(""),
+  paperSize: z.enum(["A4", "A5", "58", "80"]).default("A5"),
+  autoPrint: z.enum(["true", "false"]).default("false"),
+  printCopies: z.coerce.number().int().min(1).max(5).default(1),
+});
+const imageData = z
+  .string()
+  .max(3000000)
+  .refine(
+    (v) =>
+      v === "" ||
+      /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
+    "Choose a PNG, JPEG or WebP image",
+  );
 const password = z
   .string()
   .min(10, "Use a password of at least 10 characters")
@@ -49,15 +65,32 @@ const permissions: Record<string, string[]> = {
     "returns",
     "backup",
   ],
-  Cashier: ["sale", "parties", "payment"],
+  Cashier: ["sale"],
 };
 const variantInclude = {
-  product: { include: { brand: true, category: true } },
+  product: {
+    include: {
+      brand: true,
+      category: { select: { id: true, name: true, description: true } },
+    },
+  },
   unit: true,
-  barcodes: true,
   stock: true,
   outputBatch: true,
 };
+const saleLinesSchema = z.object({
+  customerId: id.optional(),
+  mode: z.enum(["Retail", "Wholesale"]),
+  items: z
+    .array(z.object({ variantId: id, quantity }))
+    .min(1)
+    .max(200),
+});
+const saleSchema = saleLinesSchema.extend({
+  discount: amount.default(0),
+  payment: paymentSchema,
+  expectedSubtotal: z.number().int().nonnegative().optional(),
+});
 const salesInclude = {
   customer: true,
   items: { include: { returnItems: true } },
@@ -109,7 +142,17 @@ export class StoreService {
     );
   }
   async status() {
-    return { setup: (await this.db.user.count()) === 0, user: this.user };
+    const lastBackup = this.can("backup")
+      ? await this.db.backupLog.findFirst({
+          orderBy: { id: "desc" },
+          select: { id: true },
+        })
+      : null;
+    return {
+      setup: (await this.db.user.count()) === 0,
+      user: this.user,
+      lastBackupId: lastBackup?.id,
+    };
   }
   async setup(data: unknown) {
     const p = z
@@ -147,7 +190,8 @@ export class StoreService {
       for (const [key, value] of Object.entries({
         shopName: p.shopName,
         currency: p.currency,
-        address: "",
+        address: "Shuja Adda, Swabi",
+        paperSize: "A5",
         phone: "",
         logo: "",
         receiptFooter: "Thank you for your business.",
@@ -175,7 +219,7 @@ export class StoreService {
     });
     return this.login({ username: p.username, password: p.password });
   }
-  async login(data: unknown) {
+  async login(data: unknown, cashierOnly = false) {
     const p = z
       .object({ username: text, password: z.string().max(128) })
       .parse(data);
@@ -196,13 +240,21 @@ export class StoreService {
       });
       throw new Error("Invalid username or password");
     }
+    assert(
+      !cashierOnly || user.role.name === "Cashier",
+      "Sign in with a cashier account in this window.",
+    );
     this.failures.delete(key);
     this.user = {
       id: user.id,
       name: user.name,
       username: user.username,
       role: user.role.name,
-      permissions: user.role.permissions.map((p) => p.action),
+      // Older databases also granted cashiers party and payment access.
+      permissions:
+        user.role.name === "Cashier"
+          ? [...permissions.Cashier]
+          : user.role.permissions.map((p) => p.action),
     };
     await this.audit(this.db, "LOGIN", String(user.id));
     return this.user;
@@ -306,8 +358,16 @@ export class StoreService {
       openingBalance: amount.default(0),
     };
     switch (entity) {
-      case "brand":
       case "category":
+        parsed = z
+          .object({
+            name: text,
+            description: note,
+            image: imageData.optional(),
+          })
+          .parse(values);
+        break;
+      case "brand":
         parsed = z.object({ name: text, description: note }).parse(values);
         break;
       case "unit":
@@ -333,7 +393,12 @@ export class StoreService {
         parsed.openingBalance = m(parsed.openingBalance);
         break;
       case "supplier":
-        parsed = z.object(contact).parse(values);
+        parsed = z
+          .object({
+            ...contact,
+            brandName: z.string().trim().max(250).optional(),
+          })
+          .parse(values);
         parsed.openingBalance = m(parsed.openingBalance);
         break;
       case "cashAccount":
@@ -359,22 +424,12 @@ export class StoreService {
         parsed = z
           .object({
             name: text,
-            sku: text,
+            sku: text.optional(),
             brandId: id.nullable().optional(),
+            brandName: z.string().trim().max(250).optional(),
             categoryId: id.nullable().optional(),
             description: note,
-            image: z
-              .string()
-              .max(3000000)
-              .refine(
-                (v) =>
-                  v === "" ||
-                  /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(
-                    v,
-                  ),
-                "Choose a PNG, JPEG or WebP image",
-              )
-              .default(""),
+            image: imageData.default(""),
             active: z.boolean().default(true),
           })
           .parse(values);
@@ -390,7 +445,6 @@ export class StoreService {
             retail: amount,
             wholesale: amount,
             minimum: nonnegativeQuantity.default(0),
-            barcode: z.string().trim().max(100).default(""),
             openingStock: nonnegativeQuantity.default(0),
             active: z.boolean().default(true),
           })
@@ -436,6 +490,22 @@ export class StoreService {
           "A manager must change credit limits and opening balances",
         );
       }
+      if (
+        (entity === "product" || entity === "supplier") &&
+        parsed.brandName !== undefined
+      ) {
+        const name = parsed.brandName;
+        delete parsed.brandName;
+        parsed.brandId = name
+          ? (
+              await tx.brand.upsert({
+                where: { name },
+                create: { name },
+                update: {},
+              })
+            ).id
+          : null;
+      }
       const model = entity === "variant" ? "productVariant" : entity;
       const delegate = (tx as any)[model];
       if (
@@ -458,28 +528,17 @@ export class StoreService {
                 .roleId,
           "You cannot disable or change your own role",
         );
-      let barcode = "",
-        openingStock = 0;
+      let openingStock = 0;
       if (entity === "variant") {
-        barcode = parsed.barcode;
         openingStock = parsed.openingStock;
-        delete parsed.barcode;
         delete parsed.openingStock;
       }
+      if (entity === "product" && !parsed.sku && !recordId)
+        parsed.sku = ref("ITEM");
       const result = recordId
         ? await delegate.update({ where: { id: recordId }, data: parsed })
         : await delegate.create({ data: parsed });
       if (entity === "variant") {
-        if (barcode)
-          await tx.barcode
-            .upsert({
-              where: { code: barcode },
-              create: { code: barcode, variantId: result.id },
-              update: {},
-            })
-            .then((b) =>
-              assert(b.variantId === result.id, "Barcode is already assigned"),
-            );
         if (!recordId && openingStock)
           await this.move(
             tx,
@@ -494,128 +553,138 @@ export class StoreService {
         tx,
         recordId ? "UPDATE" : "CREATE",
         `${entity}:${result.id}`,
-        entity === "user"
-          ? { name: parsed.name, roleId: parsed.roleId }
-          : parsed,
+        entity === "category"
+          ? { name: parsed.name, description: parsed.description }
+          : entity === "user"
+            ? { name: parsed.name, roleId: parsed.roleId }
+            : parsed,
       );
       return { id: result.id };
     });
   }
   async sale(data: unknown) {
     this.need("sale");
-    const p = z
-      .object({
-        customerId: id.optional(),
-        mode: z.enum(["Retail", "Wholesale"]),
-        discount: amount.default(0),
-        payment: paymentSchema,
-        items: z
-          .array(z.object({ variantId: id, quantity }))
-          .min(1)
-          .max(200),
-      })
-      .parse(data);
+    const p = saleSchema.parse(data);
     if (p.discount) this.need("discount");
+    return this.transaction(async (tx) => {
+      const { customer, items } = await this.saleLines(tx, p);
+      assert(
+        p.expectedSubtotal === undefined ||
+          p.expectedSubtotal === sum(items, "total"),
+        "Prices changed. Review the cart before completing this sale.",
+      );
+      return this.postSale(tx, p, customer, items);
+    });
+  }
+  private async saleLines(tx: Tx, p: z.infer<typeof saleLinesSchema>) {
     assert(
       new Set(p.items.map((i) => i.variantId)).size === p.items.length,
       "Combine duplicate product lines",
     );
-    return this.transaction(async (tx) => {
-      const customer = p.customerId
-        ? await tx.customer.findUniqueOrThrow({
-            where: { id: p.customerId },
-            include: { prices: true },
-          })
-        : null;
-      const items: Row[] = [];
-      for (const line of p.items) {
-        const v = await tx.productVariant.findUniqueOrThrow({
-          where: { id: line.variantId },
-          include: variantInclude,
-        });
-        assert(v.active && v.product.active, "A selected product is inactive");
-        const price =
-          customer?.prices.find((x) => x.variantId === v.id)?.price ??
-          (p.mode === "Wholesale" ? v.wholesale : v.retail);
-        items.push({
-          variantId: v.id,
-          description: `${v.product.name} · ${v.packageSize}`,
-          quantity: q(line.quantity),
-          price,
-          cost: v.cost,
-          total: lineTotal(price, q(line.quantity)),
-        });
-      }
-      const subtotal = sum(items, "total"),
-        discount = m(p.discount),
-        total = subtotal - discount,
-        paid = m(p.payment.amount),
-        cogs = items.reduce((s, i) => s + lineTotal(i.cost, i.quantity), 0);
+
+    const customer = p.customerId
+      ? await tx.customer.findUniqueOrThrow({
+          where: { id: p.customerId },
+          include: { prices: true },
+        })
+      : null;
+    const items: Row[] = [];
+    for (const line of p.items) {
+      const v = await tx.productVariant.findUniqueOrThrow({
+        where: { id: line.variantId },
+        include: variantInclude,
+      });
+      assert(v.active && v.product.active, "A selected product is inactive");
+      const price =
+        customer?.prices.find((x) => x.variantId === v.id)?.price ??
+        (p.mode === "Wholesale" ? v.wholesale : v.retail);
+      items.push({
+        variantId: v.id,
+        description: `${v.product.name} · ${v.packageSize}`,
+        quantity: q(line.quantity),
+        price,
+        cost: v.cost,
+        total: lineTotal(price, q(line.quantity)),
+      });
+    }
+
+    return { customer, items };
+  }
+  private async postSale(
+    tx: Tx,
+    p: {
+      mode: string;
+      discount: number;
+      payment: z.infer<typeof paymentSchema>;
+    },
+    customer: { id: number; creditLimit: number } | null,
+    items: Row[],
+  ) {
+    const subtotal = sum(items, "total"),
+      discount = m(p.discount),
+      total = subtotal - discount,
+      paid = m(p.payment.amount),
+      cogs = items.reduce((s, i) => s + lineTotal(i.cost, i.quantity), 0);
+    assert(
+      total >= 0 && paid <= total,
+      "Discount or payment exceeds the sale total",
+    );
+    assert(
+      customer || paid === total,
+      "Select a customer for a credit or partial sale",
+    );
+    if (total > paid && customer) {
+      const outstanding = await this.partyBalance(tx, "customer", customer.id);
       assert(
-        total >= 0 && paid <= total,
-        "Discount or payment exceeds the sale total",
+        outstanding + total - paid <= customer.creditLimit,
+        "This sale exceeds the customer credit limit",
       );
-      assert(
-        customer || paid === total,
-        "Select a customer for a credit or partial sale",
+    }
+    const sale = await tx.sale.create({
+      data: {
+        number: ref("INV"),
+        customerId: customer?.id,
+        mode: p.mode,
+        subtotal,
+        discount,
+        total,
+        cogs,
+        userId: this.user!.id,
+        items: { create: items as any },
+      },
+    });
+    for (const i of items)
+      await this.move(
+        tx,
+        i.variantId,
+        -i.quantity,
+        i.cost,
+        "SALE",
+        sale.number,
       );
-      if (total > paid && customer) {
-        const outstanding = await this.partyBalance(
-          tx,
-          "customer",
-          customer.id,
-        );
-        assert(
-          outstanding + total - paid <= customer.creditLimit,
-          "This sale exceeds the customer credit limit",
-        );
-      }
-      const sale = await tx.sale.create({
+    if (paid) {
+      assert(p.payment.accountId, "Choose a payment account");
+      await tx.salePayment.create({
         data: {
-          number: ref("INV"),
+          saleId: sale.id,
           customerId: customer?.id,
-          mode: p.mode,
-          subtotal,
-          discount,
-          total,
-          cogs,
-          userId: this.user!.id,
-          items: { create: items as any },
+          amount: paid,
+          method: p.payment.method,
+          accountId: p.payment.accountId,
+          reference: sale.number,
         },
       });
-      for (const i of items)
-        await this.move(
-          tx,
-          i.variantId,
-          -i.quantity,
-          i.cost,
-          "SALE",
-          sale.number,
-        );
-      if (paid) {
-        assert(p.payment.accountId, "Choose a payment account");
-        await tx.salePayment.create({
-          data: {
-            saleId: sale.id,
-            customerId: customer?.id,
-            amount: paid,
-            method: p.payment.method,
-            accountId: p.payment.accountId,
-            reference: sale.number,
-          },
-        });
-        await this.cash(
-          tx,
-          p.payment.accountId,
-          paid,
-          "SALE",
-          sale.number,
-          "Sale payment",
-        );
-      }
-      await this.audit(tx, "SALE", sale.number, { total, paid, cogs });
-      return { id: sale.id, number: sale.number };
-    });
+      await this.cash(
+        tx,
+        p.payment.accountId,
+        paid,
+        "SALE",
+        sale.number,
+        "Sale payment",
+      );
+    }
+    await this.audit(tx, "SALE", sale.number, { total, paid, cogs });
+    return { id: sale.id, number: sale.number };
   }
   async purchase(data: unknown) {
     this.need("purchase");
@@ -766,9 +835,14 @@ export class StoreService {
     if (kind === "customer") {
       const p = await tx.customer.findUniqueOrThrow({
         where: { id: partyId },
-        include: { sales: { include: { returns: true } }, payments: true },
+        include: {
+          sales: { include: { returns: true } },
+          payments: true,
+          loans: true,
+        },
       });
       return (
+        sum(p.loans, "amount") +
         p.openingBalance +
         p.sales.reduce(
           (s, i) =>
@@ -781,6 +855,7 @@ export class StoreService {
     const p = await tx.supplier.findUniqueOrThrow({
       where: { id: partyId },
       include: {
+        loans: true,
         purchases: {
           where: { status: "RECEIVED" },
           include: { returns: true },
@@ -789,6 +864,7 @@ export class StoreService {
       },
     });
     return (
+      sum(p.loans, "amount") +
       p.openingBalance +
       p.purchases.reduce(
         (s, i) =>
@@ -797,6 +873,67 @@ export class StoreService {
       ) -
       sum(p.payments, "amount")
     );
+  }
+  async loan(data: unknown) {
+    this.need("payment");
+    const p = paymentSchema
+      .extend({
+        kind: z.enum(["customer", "supplier"]),
+        partyId: id,
+        repayment: z.boolean(),
+        accountId: id,
+        note,
+      })
+      .parse(data);
+    const customer = p.kind === "customer";
+    if (!customer) this.need("purchase");
+    if (!p.repayment) this.need("accounts");
+    assert(p.amount > 0, "Enter a positive amount");
+    return this.transaction(async (tx) => {
+      const party = customer
+        ? await tx.customer.findUniqueOrThrow({ where: { id: p.partyId } })
+        : await tx.supplier.findUniqueOrThrow({ where: { id: p.partyId } });
+      const link = customer
+        ? { customerId: p.partyId }
+        : { supplierId: p.partyId };
+      const amount = m(p.amount) * (p.repayment ? -1 : 1);
+      if (p.repayment) {
+        const outstanding = await tx.loanEntry.aggregate({
+          where: link,
+          _sum: { amount: true },
+        });
+        assert(
+          (outstanding._sum.amount ?? 0) >= -amount,
+          "Repayment exceeds the outstanding cash loan",
+        );
+      }
+      const reference = ref(p.repayment ? "REPAY" : "LOAN");
+      const entry = await tx.loanEntry.create({
+        data: {
+          ...link,
+          amount,
+          reference,
+          accountId: p.accountId,
+          method: p.method,
+          note: p.note,
+        },
+      });
+      await this.cash(
+        tx,
+        p.accountId,
+        customer ? -amount : amount,
+        p.repayment ? "LOAN_REPAYMENT" : "LOAN",
+        reference,
+        [party.name, p.note].filter(Boolean).join(" · "),
+      );
+      await this.audit(
+        tx,
+        p.repayment ? "LOAN_REPAYMENT" : "LOAN",
+        reference,
+        entry,
+      );
+      return { id: entry.id };
+    });
   }
   async payment(data: unknown) {
     this.need("payment");
@@ -1061,7 +1198,6 @@ export class StoreService {
               cost: unitCost,
               retail: recipe.sellingPrice,
               wholesale: recipe.sellingPrice,
-              barcodes: { create: { code: reference } },
             },
           },
         },
@@ -1283,6 +1419,9 @@ export class StoreService {
       return row;
     });
   }
+  reverse(data: unknown) {
+    return reverseFinancialEntry(this, data);
+  }
   async expense(data: unknown) {
     this.need("expense");
     const p = z
@@ -1384,6 +1523,11 @@ export class StoreService {
       return row;
     });
   }
+  async saveBilling(data: unknown) {
+    this.need("settings");
+    const values = billingSchema.parse(data);
+    return this.writeSettings(values);
+  }
   async saveSettings(data: unknown) {
     this.need("settings");
     const p = z
@@ -1405,8 +1549,11 @@ export class StoreService {
         backupRetention: z.coerce.number().int().min(1).max(365),
       })
       .parse(data);
+    return this.writeSettings(p);
+  }
+  private async writeSettings(values: Row) {
     return this.transaction(async (tx) => {
-      for (const [key, value] of Object.entries(p))
+      for (const [key, value] of Object.entries(values))
         await tx.setting.upsert({
           where: { key },
           create: { key, value: String(value) },
@@ -1416,9 +1563,95 @@ export class StoreService {
       return true;
     });
   }
+  private async cashierSnapshot() {
+    const [settings, categories, variants, customers, accounts, prices] =
+      await Promise.all([
+        this.settings(),
+        this.db.category.findMany({
+          orderBy: { name: "asc" },
+          select: { id: true, name: true, image: true },
+        }),
+        this.db.productVariant.findMany({
+          where: { active: true, product: { active: true } },
+          select: {
+            id: true,
+            active: true,
+            packageSize: true,
+            retail: true,
+            wholesale: true,
+            unit: { select: { symbol: true } },
+            stock: { select: { quantity: true } },
+            product: {
+              select: {
+                name: true,
+                active: true,
+                image: true,
+                categoryId: true,
+                brand: { select: { name: true } },
+              },
+            },
+          },
+        }),
+        this.db.customer.findMany({
+          select: { id: true, name: true, type: true, phone: true },
+          orderBy: { name: "asc" },
+        }),
+        this.db.cashAccount.findMany({
+          select: { id: true, name: true, type: true },
+        }),
+        this.db.customerPrice.findMany(),
+      ]);
+    const { shopName, currency, paperSize, printerName, printCopies } =
+      settings;
+    return {
+      user: this.user,
+      settings: {
+        shopName,
+        currency,
+        paperSize,
+        printerName,
+        printCopies,
+        autoPrint: settings.autoPrint,
+      },
+      categories,
+      variants: variants.map((v) => ({ ...v, cost: 0 })),
+      customers: customers.map((c) => ({
+        ...c,
+        phone: c.phone ? "…" + c.phone.slice(-4) + " · #" + c.id : "",
+        balance: undefined,
+        loanBalance: undefined,
+        loans: [],
+      })),
+      accounts: accounts.map((a) => ({ ...a, balance: undefined })),
+      prices,
+      sales: [],
+      purchases: [],
+      suppliers: [],
+      users: [],
+      roles: [],
+      movements: [],
+      returns: [],
+      audits: [],
+      backups: [],
+      expenses: [],
+      adjustments: [],
+      closings: [],
+      reversals: [],
+      brands: [],
+      colors: [],
+      units: [],
+      recipes: [],
+      batches: [],
+      products: [],
+    };
+  }
   async snapshot() {
     assert(this.user, "Please sign in");
+    if (this.user.role === "Cashier") return this.cashierSnapshot();
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
     const [
+      newCustomers,
       settings,
       brands,
       categories,
@@ -1442,15 +1675,28 @@ export class StoreService {
       backups,
       closings,
       prices,
+      reversals,
     ] = await Promise.all([
+      this.db.auditLog.count({
+        where: {
+          action: "CREATE",
+          reference: { startsWith: "customer:" },
+          createdAt: { gte: midnight },
+        },
+      }),
       this.settings(),
       this.db.brand.findMany(),
-      this.db.category.findMany(),
+      this.db.category.findMany({
+        orderBy: { name: "asc" },
+        include: { _count: { select: { products: true } } },
+      }),
       this.db.unit.findMany(),
       this.db.productVariant.findMany({ include: variantInclude }),
-      this.db.customer.findMany({ include: { payments: true } }),
+      this.db.customer.findMany({ include: { payments: true, loans: true } }),
       this.can("purchase")
-        ? this.db.supplier.findMany({ include: { payments: true } })
+        ? this.db.supplier.findMany({
+            include: { payments: true, loans: true, brand: true },
+          })
         : [],
       this.db.sale.findMany({ orderBy: { id: "desc" }, include: salesInclude }),
       this.can("purchase")
@@ -1521,6 +1767,11 @@ export class StoreService {
         ? this.db.dailyClosing.findMany({ orderBy: { id: "desc" } })
         : [],
       this.db.customerPrice.findMany(),
+      this.db.financialReversal.findMany({
+        where: this.can("accounts") ? {} : { kind: "customer" },
+        orderBy: { id: "desc" },
+        include: { user: { select: { name: true } } },
+      }),
     ]);
     const owing = (invoice: Row) =>
       invoice.total -
@@ -1529,7 +1780,9 @@ export class StoreService {
       sum(invoice.returns, "refund");
     const customerRows = customers.map((c) => ({
       ...c,
+      loanBalance: sum(c.loans, "amount"),
       balance:
+        sum(c.loans, "amount") +
         c.openingBalance -
         sum(
           c.payments.filter((p) => !p.saleId),
@@ -1541,7 +1794,9 @@ export class StoreService {
     }));
     const supplierRows = suppliers.map((c) => ({
       ...c,
+      loanBalance: sum(c.loans, "amount"),
       balance:
+        sum(c.loans, "amount") +
         c.openingBalance -
         sum(
           c.payments.filter((p) => !p.purchaseId),
@@ -1552,7 +1807,10 @@ export class StoreService {
           .reduce((s, i) => s + owing(i), 0),
     }));
     const productRows = await this.db.product.findMany({
-      include: { brand: true, category: true },
+      include: {
+        brand: true,
+        category: { select: { id: true, name: true, description: true } },
+      },
     });
     if (!this.can("profit")) {
       for (const v of variants) {
@@ -1570,6 +1828,7 @@ export class StoreService {
       for (const a of accounts) a.openingBalance = 0;
     }
     return {
+      newCustomers,
       settings,
       brands,
       categories,
@@ -1597,6 +1856,7 @@ export class StoreService {
       backups,
       closings,
       prices,
+      reversals,
       user: this.user,
     };
   }
@@ -1620,6 +1880,8 @@ export class StoreService {
         return this.purchase(payload);
       case "receive":
         return this.receive(payload);
+      case "loan":
+        return this.loan(payload);
       case "payment":
         return this.payment(payload);
       case "adjustment":
@@ -1634,6 +1896,8 @@ export class StoreService {
         return this.exchange(payload);
       case "expense":
         return this.expense(payload);
+      case "reverse":
+        return this.reverse(payload);
       case "transfer":
         return this.transfer(payload);
       case "closing":

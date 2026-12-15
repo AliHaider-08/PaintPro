@@ -1,6 +1,6 @@
 {
   "name": "paintpro",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Offline paint store management and point of sale",
   "author": "Devzone System",
   "private": true,
@@ -14,11 +14,11 @@
     "test": "vitest run",
     "test:e2e": "node scripts/e2e.mjs",
     "dist": "npm run build && electron-builder --win nsis --x64",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "test:renderer": "node scripts/test-renderer.mjs"
   },
   "dependencies": {
     "@prisma/client": "6.19.0",
-    "bwip-js": "^4.5.1",
     "fflate": "^0.8.4",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",

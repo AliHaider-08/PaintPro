@@ -1,5 +1,5 @@
 import { StoreService } from "./service";
-import { openDatabase } from "./database";
+import { openDatabase, initialize, preserveDatabase } from "./database";
 import {
   readFile,
   stat,
@@ -69,20 +69,26 @@ export async function restore(
   file: string,
   activeFile: string,
   backupDir: string,
+  migrationDir: string,
 ) {
   if (
     path.resolve(file).toLowerCase() === path.resolve(activeFile).toLowerCase()
   )
     throw new Error("Choose a backup file rather than the active database");
-  const migrations = await verifyBackup(file);
-  const current = await service.db.$queryRawUnsafe<{ name: string }[]>(
-    "SELECT name FROM _app_migrations",
-  );
+  const versions = (await verifyBackup(file)).sort();
+  const current = (
+    await service.db.$queryRawUnsafe<{ name: string }[]>(
+      "SELECT name FROM _app_migrations ORDER BY name",
+    )
+  ).map((r) => r.name);
   if (
-    current.some((m) => !migrations.includes(m.name)) ||
-    migrations.some((m) => !current.some((c) => c.name === m))
+    !versions.length ||
+    versions.length > current.length ||
+    versions.some((name, i) => name !== current[i])
   )
-    throw new Error("Backup database version differs from this application");
+    throw new Error(
+      "Backup database version is newer than or incompatible with this application",
+    );
   const originalHash = createHash("sha256")
     .update(await readFile(file))
     .digest("hex");
@@ -99,17 +105,34 @@ export async function restore(
   await verifyBackup(staged);
   await service.db.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE)");
   await service.db.$disconnect();
-  for (const suffix of ["-wal", "-shm"])
-    await unlink(activeFile + suffix).catch((e: any) => {
-      if (e.code !== "ENOENT") throw e;
-    });
   await rename(activeFile, previous);
+  let installed = false;
   try {
     await rename(staged, activeFile);
+    installed = true;
+    service.db = await initialize(activeFile, migrationDir, {
+      recoverInterruptedRestore: false,
+    });
+    await service.db.auditLog.create({
+      data: {
+        action: "RESTORE",
+        reference: file,
+        detail: JSON.stringify({ from: versions, to: current }),
+      },
+    });
+    await unlink(previous);
+    service.user = null;
   } catch (error) {
+    await service.db.$disconnect();
+    if (installed)
+      await preserveDatabase(
+        activeFile,
+        activeFile + ".failed-restore-" + Date.now() + ".db",
+      );
     await rename(previous, activeFile);
+    service.db = await initialize(activeFile, migrationDir, {
+      recoverInterruptedRestore: false,
+    });
     throw error;
   }
-  service.user = null;
-  await unlink(previous).catch(() => {});
 }

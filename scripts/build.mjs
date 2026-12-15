@@ -6,5 +6,5 @@ await build({
   bundle: true,
   platform: "node",
   target: "node22",
-  external: ["electron", "../generated/prisma", "bwip-js"],
+  external: ["electron", "../generated/prisma"],
 });

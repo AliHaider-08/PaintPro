@@ -222,6 +222,12 @@ export async function report(service: StoreService, input: unknown) {
             credit: 0,
           }));
         events.push(
+          ...party.loans.map((i) => ({
+            at: i.createdAt,
+            reference: i.reference,
+            debit: Math.max(i.amount, 0),
+            credit: Math.max(-i.amount, 0),
+          })),
           ...party.payments.map((i) => ({
             at: i.createdAt,
             reference: i.reference,

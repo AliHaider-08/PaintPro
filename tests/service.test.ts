@@ -56,7 +56,6 @@ async function fixture(stock = 20) {
       wholesale: 130,
       minimum: 3,
       openingStock: stock,
-      barcode: "TEST-001",
     },
   });
   const supplier = await s.saveMaster({
@@ -107,7 +106,7 @@ describe("PaintPro transactional operations", () => {
       }),
     ).toMatchObject({ quantity: 20000 });
   });
-  it("supports multiple brands and independent package stock, prices, and unique barcodes", async () => {
+  it("supports multiple brands and independent package stock and prices", async () => {
     const f = await fixture();
     await f.s.saveMaster({ entity: "brand", values: { name: "Second Brand" } });
     await f.s.saveMaster({
@@ -121,7 +120,6 @@ describe("PaintPro transactional operations", () => {
         retail: 2400,
         wholesale: 2200,
         openingStock: 5,
-        barcode: "BUCKET-20",
       },
     });
     expect(await f.s.db.brand.count()).toBe(2);
@@ -133,17 +131,31 @@ describe("PaintPro transactional operations", () => {
         entity: "variant",
         values: {
           productId: f.product.id,
-          packageSize: "Duplicate",
+          packageSize: "",
           unitId: f.unit.id,
           cost: 0,
           retail: 0,
           wholesale: 0,
           openingStock: 2,
-          barcode: "TEST-001",
         },
       }),
     ).rejects.toThrow();
     expect(await f.s.db.productVariant.count()).toBe(2);
+  });
+  it("tracks cash loans independently of trade credit and rejects overpayment", async () => {
+    const f = await fixture();
+    await f.sale(1, 50);
+    const record = {kind:"customer", partyId:f.customer.id, accountId:f.account.id};
+    await f.s.loan({...record,amount:75,repayment:false});
+    await f.s.loan({...record,amount:25,repayment:true});
+    await expect(f.s.loan({...record,amount:51,repayment:true})).rejects.toThrow("exceeds");
+    const snapshot = await f.s.snapshot();
+    expect(snapshot.sales[0].outstanding).toBe(10000);
+    expect(snapshot.customers[0].loanBalance).toBe(5000);
+    expect(snapshot.customers[0].balance).toBe(15000);
+    expect(snapshot.accounts[0].balance).toBe(0);
+    expect(snapshot.variants[0].stock?.quantity).toBe(19000);
+    expect(snapshot.customers[0].loans).toHaveLength(2);
   });
   it("deducts retail sales atomically with cash and cost snapshots", async () => {
     const f = await fixture();
@@ -556,7 +568,19 @@ describe("PaintPro transactional operations", () => {
         roleId: role.id,
       },
     });
+    // Existing stores may still have the original cashier grants.
+    for (const action of ["parties", "payment"])
+      await f.s.db.permission.create({ data: { roleId: role.id, action } });
     await f.s.login({ username: "cashier", password: "cashier-password" });
+    const view = await f.s.snapshot();
+    expect(view.user?.permissions).toEqual(["sale"]);
+    expect(view.users).toEqual([]);
+    expect(view.sales).toEqual([]);
+    await expect(f.s.payment({})).rejects.toThrow("permission");
+    await expect(f.s.loan({})).rejects.toThrow("permission");
+    await expect(
+      f.s.saveMaster({ entity: "customer", values: { name: "Blocked" } }),
+    ).rejects.toThrow("permission");
     await expect(f.s.adjustment({})).rejects.toThrow("permission");
     await expect(
       f.s.sale({
@@ -625,8 +649,13 @@ describe("PaintPro transactional operations", () => {
     expect(await verifyBackup(back.path)).toContain("202612110001_initial");
     await f.sale();
     expect(await f.s.db.sale.count()).toBe(2);
-    await restore(f.s, back.path, f.file, path.join(f.directory, "backups"));
-    f.s.db = await initialize(f.file, f.migrations);
+    await restore(
+      f.s,
+      back.path,
+      f.file,
+      path.join(f.directory, "backups"),
+      f.migrations,
+    );
     expect(f.s.user).toBeNull();
     expect(await f.s.db.sale.count()).toBe(1);
     await writeFile(path.join(f.directory, "bad.db"), "invalid");
@@ -711,6 +740,305 @@ describe("PaintPro transactional operations", () => {
     const { rename } = await import("node:fs/promises");
     await rename(f.file, f.file + ".previous");
     f.s.db = await initialize(f.file, f.migrations);
+    expect(await f.s.db.sale.count()).toBe(1);
+  });
+  it("reverses customer payments without changing sales revenue or stock", async () => {
+    const f = await fixture();
+    const sale = await f.sale(2, 100);
+    const payment = await f.s.db.salePayment.findFirstOrThrow();
+    const correction = await f.s.reverse({
+      kind: "customer",
+      id: payment.id,
+      reason: "Collection entered twice",
+    });
+    const snap = await f.s.snapshot();
+    expect(snap.sales).toHaveLength(1);
+    expect(snap.sales[0]).toMatchObject({ total: 30000, outstanding: 30000 });
+    expect(snap.accounts[0].balance).toBe(0);
+    expect(snap.variants[0].stock?.quantity).toBe(18000);
+    expect(
+      await f.s.db.salePayment.findUnique({ where: { id: payment.id } }),
+    ).toMatchObject({ amount: 10000 });
+    expect(snap.reversals[0]).toMatchObject({
+      reference: correction.reference,
+      originalId: payment.id,
+      reason: "Collection entered twice",
+    });
+    const r = await report(f.s, {
+      name: "Gross profit",
+      from: "2020-01-01",
+      to: "2099-12-31",
+    });
+    expect(r.rows.find((r) => r.Metric === "Gross profit")?.Amount).toBe(
+      "PKR 100.00",
+    );
+  });
+  it("restores supplier invoice debt and the paying account after a payment reversal", async () => {
+    const f = await fixture();
+    const purchase = await f.s.purchase({
+      supplierId: f.supplier.id,
+      items: [{ variantId: f.variant.id, quantity: 1, price: 100 }],
+      payment: { amount: 100, accountId: f.account.id },
+    });
+    const payment = await f.s.db.purchasePayment.findFirstOrThrow();
+    await f.s.execute("reverse", {
+      kind: "supplier",
+      id: payment.id,
+      reason: "Payment not actually sent",
+    });
+    const snap = await f.s.snapshot();
+    expect(snap.purchases[0].outstanding).toBe(10000);
+    expect(snap.suppliers[0].balance).toBe(10000);
+    expect(snap.accounts[0].balance).toBe(0);
+    expect(snap.variants[0].stock?.quantity).toBe(21000);
+    expect(snap.expenses).toHaveLength(0);
+  });
+  it("reverses opening-balance collections and permits a corrected settlement", async () => {
+    const f = await fixture();
+    const c = await f.s.saveMaster({
+      entity: "customer",
+      values: { name: "Opening debt", openingBalance: 100, creditLimit: 500 },
+    });
+    await f.s.payment({
+      kind: "customer",
+      partyId: c.id,
+      amount: 100,
+      accountId: f.account.id,
+    });
+    const payment = await f.s.db.salePayment.findFirstOrThrow();
+    await f.s.execute("reverse", {
+      kind: "customer",
+      id: payment.id,
+      reason: "Incorrect collection",
+    });
+    expect(await f.s.partyBalance(f.s.db, "customer", c.id)).toBe(10000);
+    await f.s.payment({
+      kind: "customer",
+      partyId: c.id,
+      amount: 50,
+      accountId: f.account.id,
+    });
+    expect(await f.s.partyBalance(f.s.db, "customer", c.id)).toBe(5000);
+  });
+  it("preserves original expenses and offsets profit and cash once", async () => {
+    const f = await fixture();
+    await f.sale();
+    const expense = await f.s.expense({
+      category: "Rent",
+      description: "Entered in error",
+      amount: 20,
+      accountId: f.account.id,
+    });
+    const correction = await f.s.reverse({
+      kind: "expense",
+      id: expense.id,
+      reason: "Wrong expense",
+    });
+    const snap = await f.s.snapshot();
+    expect(snap.expenses.map((e) => e.amount)).toEqual([-2000, 2000]);
+    expect(snap.accounts[0].balance).toBe(15000);
+    await expect(
+      f.s.execute("reverse", {
+        kind: "expense",
+        id: expense.id,
+        reason: "Again",
+      }),
+    ).rejects.toThrow("already been reversed");
+    await expect(
+      f.s.execute("reverse", {
+        kind: "expense",
+        id: correction.reversalId,
+        reason: "Reverse a reversal",
+      }),
+    ).rejects.toThrow("cannot themselves");
+    expect(await f.s.db.expense.count()).toBe(2);
+    expect(await f.s.db.financialReversal.count()).toBe(1);
+    const r = await report(f.s, {
+      name: "Net profit",
+      from: "2020-01-01",
+      to: "2099-12-31",
+    });
+    expect(r.rows.find((r) => r.Metric === "Net profit")?.Amount).toBe(
+      "PKR 50.00",
+    );
+    expect(
+      await f.s.db.auditLog.count({ where: { action: "FINANCIAL_REVERSAL" } }),
+    ).toBe(1);
+  });
+  it("denies cashier reversals and requires a recorded reason", async () => {
+    const f = await fixture();
+    const expense = await f.s.expense({
+      category: "Rent",
+      description: "Test",
+      amount: 20,
+      accountId: f.account.id,
+    });
+    await expect(
+      f.s.execute("reverse", { kind: "expense", id: expense.id, reason: " " }),
+    ).rejects.toThrow();
+    const role = await f.s.db.role.findUniqueOrThrow({
+      where: { name: "Cashier" },
+    });
+    await f.s.saveMaster({
+      entity: "user",
+      values: {
+        name: "Cashier",
+        username: "cashier",
+        password: "cashier-password",
+        roleId: role.id,
+      },
+    });
+    await f.s.login({ username: "cashier", password: "cashier-password" });
+    await expect(
+      f.s.execute("reverse", {
+        kind: "expense",
+        id: expense.id,
+        reason: "Not authorized",
+      }),
+    ).rejects.toThrow("permission");
+    expect(await f.s.db.financialReversal.count()).toBe(0);
+  });
+  it("rejects reversing refunded payments and anonymous walk-in payments", async () => {
+    const f = await fixture();
+    const sale = await f.sale();
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    const payment = await f.s.db.salePayment.findFirstOrThrow();
+    await f.s.returnInvoice({
+      type: "SALE",
+      invoiceId: sale.id,
+      accountId: f.account.id,
+      reason: "Returned",
+      items: [{ itemId: item.id, quantity: 1 }],
+    });
+    await expect(
+      f.s.execute("reverse", {
+        kind: "customer",
+        id: payment.id,
+        reason: "Already refunded",
+      }),
+    ).rejects.toThrow("funded a refund");
+    await f.s.sale({
+      mode: "Retail",
+      items: [{ variantId: f.variant.id, quantity: 1 }],
+      payment: { amount: 150, accountId: f.account.id },
+    });
+    const walkin = await f.s.db.salePayment.findFirstOrThrow({
+      where: { customerId: null },
+    });
+    await expect(
+      f.s.execute("reverse", {
+        kind: "customer",
+        id: walkin.id,
+        reason: "Anonymous debt",
+      }),
+    ).rejects.toThrow("Walk-in");
+  });
+  it("rolls back the contra entry and reversal link if the cashbook write fails", async () => {
+    const f = await fixture();
+    const expense = await f.s.expense({
+      category: "Rent",
+      description: "Test",
+      amount: 20,
+      accountId: f.account.id,
+    });
+    f.s.cash = async () => {
+      throw new Error("Cash write failed");
+    };
+    await expect(
+      f.s.execute("reverse", {
+        kind: "expense",
+        id: expense.id,
+        reason: "Correction",
+      }),
+    ).rejects.toThrow("Cash write failed");
+    expect(await f.s.db.expense.count()).toBe(1);
+    expect(await f.s.db.financialReversal.count()).toBe(0);
+    expect(await f.s.db.cashTransaction.count()).toBe(1);
+  });
+  async function legacyBackup(f: Awaited<ReturnType<typeof fixture>>) {
+    const { copyFile } = await import("node:fs/promises");
+    const { openDatabase } = await import("../electron/database");
+    const back = await backup(f.s, path.join(f.directory, "backups"));
+    const file = path.join(f.directory, "legacy.db");
+    await copyFile(back.path, file);
+    const legacy = openDatabase(file);
+    try {
+      await legacy.$executeRawUnsafe("ALTER TABLE suppliers DROP COLUMN brandId");
+      await legacy.$executeRawUnsafe("ALTER TABLE categories DROP COLUMN image");
+      await legacy.$executeRawUnsafe("DROP TABLE loan_entries");
+      await legacy.$executeRawUnsafe("DROP TABLE customer_order_items");
+      await legacy.$executeRawUnsafe("DROP TABLE customer_orders");
+      await legacy.$executeRawUnsafe("DROP TABLE financial_reversals");
+      await legacy.$executeRawUnsafe(
+        "DELETE FROM _app_migrations WHERE name > '202612110001_initial'",
+      );
+    } finally {
+      await legacy.$disconnect();
+    }
+    return file;
+  }
+  it("upgrades a version 1.0 backup before signing the restored store in", async () => {
+    const f = await fixture();
+    await f.sale();
+    const legacy = await legacyBackup(f);
+    await f.sale();
+    await restore(
+      f.s,
+      legacy,
+      f.file,
+      path.join(f.directory, "backups"),
+      f.migrations,
+    );
+    expect(f.s.user).toBeNull();
+    expect(await f.s.db.sale.count()).toBe(1);
+    expect(await f.s.db.financialReversal.count()).toBe(0);
+    await f.s.login({ username: "admin", password: "testing-secret-123" });
+    const payment = await f.s.db.salePayment.findFirstOrThrow();
+    await f.s.execute("reverse", {
+      kind: "customer",
+      id: payment.id,
+      reason: "After upgrade",
+    });
+    expect((await f.s.snapshot()).sales[0].outstanding).toBe(15000);
+  });
+  it("rolls back a restore and keeps the current store when backup migration fails", async () => {
+    const f = await fixture();
+    await f.sale();
+    const legacy = await legacyBackup(f);
+    await f.sale();
+    const bad = path.join(f.directory, "broken-migrations");
+    const { cp } = await import("node:fs/promises");
+    await cp(f.migrations, bad, { recursive: true });
+    await writeFile(
+      path.join(bad, "202612120001_financial_reversals/migration.sql"),
+      "INVALID SQL",
+    );
+    await expect(
+      restore(f.s, legacy, f.file, path.join(f.directory, "backups"), bad),
+    ).rejects.toThrow();
+    expect(await f.s.db.sale.count()).toBe(2);
+    expect(f.s.user?.role).toBe("Admin");
+    expect(await f.s.db.financialReversal.count()).toBe(0);
+  });
+  it("rejects a backup from a newer schema without changing active records", async () => {
+    const f = await fixture();
+    await f.sale();
+    const back = await backup(f.s, path.join(f.directory, "backups"));
+    const { openDatabase } = await import("../electron/database");
+    const candidate = openDatabase(back.path);
+    await candidate.$executeRawUnsafe(
+      "INSERT INTO _app_migrations (name,applied_at) VALUES ('209901010001_future','2099-01-01')",
+    );
+    await candidate.$disconnect();
+    await expect(
+      restore(
+        f.s,
+        back.path,
+        f.file,
+        path.join(f.directory, "backups"),
+        f.migrations,
+      ),
+    ).rejects.toThrow("newer than or incompatible");
     expect(await f.s.db.sale.count()).toBe(1);
   });
 });

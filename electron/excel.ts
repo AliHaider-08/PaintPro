@@ -5,7 +5,7 @@ export function excelWorkbook(rows: Record<string, unknown>[], title: string) {
   const name = escape(title.replace(/[\\/*?:\[\]]/g, " ").slice(0, 31));
   const cell = (v: unknown) =>
     typeof v === "number" && Number.isFinite(v)
-      ? `<c><v>${v}</v></c>`
+      ? `<c s="2"><v>${v}</v></c>`
       : typeof v === "string" && /^[A-Z]{3} -?\d+\.\d{2}$/.test(v)
         ? `<c s="1"><v>${v.slice(4)}</v></c>`
         : `<c t="inlineStr"><is><t xml:space="preserve">${escape(v)}</t></is></c>`;
@@ -20,7 +20,7 @@ export function excelWorkbook(rows: Record<string, unknown>[], title: string) {
       '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
     "xl/worksheets/sheet1.xml": sheet,
     "xl/styles.xml":
-      '<?xml version="1.0"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+      '<?xml version="1.0"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Inter"/></font><font><sz val="11"/><name val="JetBrains Mono"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="4" fontId="1" applyFont="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
   };
   files["[Content_Types].xml"] = files["[Content_Types].xml"].replace(
     "</Types>",

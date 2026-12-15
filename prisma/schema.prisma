@@ -32,9 +32,11 @@ model User {
   active Boolean @default(true)
   createdAt DateTime @default(now())
   audits AuditLog[]
+  financialReversals FinancialReversal[]
   @@map("users")
 }
 model Brand {
+  suppliers Supplier[]
   id Int @id @default(autoincrement())
   name String @unique
   description String @default("")
@@ -42,6 +44,7 @@ model Brand {
   @@map("brands")
 }
 model Category {
+  image String @default("")
   id Int @id @default(autoincrement())
   name String @unique
   description String @default("")
@@ -86,6 +89,7 @@ model ProductVariant {
   barcodes Barcode[]
   stock StockBalance?
   movements StockMovement[]
+  orderItems CustomerOrderItem[]
   saleItems SaleItem[]
   purchaseItems PurchaseItem[]
   recipeMaterials RecipeMaterial[]
@@ -131,6 +135,7 @@ model StockAdjustment {
   @@map("stock_adjustments")
 }
 model Customer {
+  loans LoanEntry[]
   id Int @id @default(autoincrement())
   name String
   type String @default("Retail")
@@ -138,6 +143,7 @@ model Customer {
   address String @default("")
   creditLimit Int @default(0)
   openingBalance Int @default(0)
+  orders CustomerOrder[]
   sales Sale[]
   payments SalePayment[]
   prices CustomerPrice[]
@@ -154,6 +160,9 @@ model CustomerPrice {
   @@map("customer_prices")
 }
 model Supplier {
+  brandId Int?
+  brand Brand? @relation(fields:[brandId],references:[id],onDelete:SetNull)
+  loans LoanEntry[]
   id Int @id @default(autoincrement())
   name String
   phone String @default("")
@@ -163,7 +172,34 @@ model Supplier {
   payments PurchasePayment[]
   @@map("suppliers")
 }
+model CustomerOrder {
+  id Int @id @default(autoincrement())
+  number String @unique
+  customerId Int
+  customer Customer @relation(fields:[customerId],references:[id])
+  mode String
+  total Int
+  saleId Int? @unique
+  sale Sale? @relation(fields:[saleId],references:[id],onDelete:Restrict)
+  createdAt DateTime @default(now())
+  items CustomerOrderItem[]
+  @@map("customer_orders")
+}
+model CustomerOrderItem {
+  id Int @id @default(autoincrement())
+  orderId Int
+  order CustomerOrder @relation(fields:[orderId],references:[id])
+  variantId Int
+  variant ProductVariant @relation(fields:[variantId],references:[id])
+  description String
+  quantity Int
+  price Int
+  total Int
+  @@unique([orderId,variantId])
+  @@map("customer_order_items")
+}
 model Sale {
+  order CustomerOrder?
   id Int @id @default(autoincrement())
   number String @unique
   customerId Int?
@@ -323,7 +359,25 @@ model Expense {
   createdAt DateTime @default(now())
   @@map("expenses")
 }
+model LoanEntry {
+  id Int @id @default(autoincrement())
+  reference String @unique
+  customerId Int?
+  customer Customer? @relation(fields:[customerId],references:[id],onDelete:Restrict)
+  supplierId Int?
+  supplier Supplier? @relation(fields:[supplierId],references:[id],onDelete:Restrict)
+  amount Int
+  accountId Int
+  account CashAccount @relation(fields:[accountId],references:[id])
+  method String
+  note String @default("")
+  createdAt DateTime @default(now())
+  @@index([customerId])
+  @@index([supplierId])
+  @@map("loan_entries")
+}
 model CashAccount {
+  loans LoanEntry[]
   id Int @id @default(autoincrement())
   name String @unique
   type String
@@ -409,4 +463,19 @@ model BackupLog {
   kind String
   createdAt DateTime @default(now())
   @@map("backup_logs")
+}
+
+model FinancialReversal {
+  id Int @id @default(autoincrement())
+  kind String
+  originalId Int
+  reversalId Int
+  reference String @unique
+  reason String
+  userId Int
+  user User @relation(fields:[userId],references:[id])
+  createdAt DateTime @default(now())
+  @@unique([kind,originalId])
+  @@unique([kind,reversalId])
+  @@map("financial_reversals")
 }
