@@ -1,3 +1,6 @@
+import { orderedCategories } from "./store-categories";
+import { categorySizes } from "./category-sizes";
+import { returnValues } from "./return-values";
 import { PrismaClient, Prisma } from "../generated/prisma";
 import { scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
@@ -217,7 +220,7 @@ export class StoreService {
         },
       });
     });
-    return this.login({ username: p.username, password: p.password });
+    return true;
   }
   async login(data: unknown, cashierOnly = false) {
     const p = z
@@ -320,6 +323,60 @@ export class StoreService {
         data: { accountId, amount: value, type, reference, description },
       });
   }
+  private withinTransaction(tx: Tx) {
+    const child = new StoreService(tx as PrismaClient);
+    child.user = this.user;
+    child.transaction = async (work) => work(tx);
+    return child;
+  }
+  private async createPurchaseProduct(values: Row): Promise<{ id: number }> {
+    this.need("purchase");
+    const entry = z
+      .object({
+        categoryId: id,
+        name: text,
+        brandName: z.string().trim().max(250).default(""),
+        packageSize: text,
+        unitId: id,
+        capacity: quantity,
+        quantity,
+        cost: amount,
+        retail: amount,
+        wholesale: amount.optional(),
+      })
+      .parse(values);
+    return this.transaction(async (tx) => {
+      const store = this.withinTransaction(tx);
+      const {
+        categoryId,
+        name,
+        brandName,
+        packageSize,
+        unitId,
+        capacity,
+        cost,
+        retail,
+        wholesale,
+      } = entry;
+      const product = await store.saveMaster({
+        entity: "product",
+        values: { categoryId, name, brandName },
+      });
+      // Only receiving the purchase posts stock, including for pending orders.
+      return store.saveMaster({
+        entity: "variant",
+        values: {
+          productId: product.id,
+          packageSize,
+          unitId,
+          capacity,
+          cost,
+          retail,
+          wholesale: wholesale ?? retail,
+        },
+      });
+    });
+  }
   async saveMaster(data: unknown) {
     const { entity, values } = z
       .object({
@@ -332,6 +389,7 @@ export class StoreService {
           "color",
           "cashAccount",
           "product",
+          "purchaseProduct",
           "variant",
           "user",
           "customerPrice",
@@ -348,6 +406,7 @@ export class StoreService {
             ? "accounts"
             : "catalog",
     );
+    if (entity === "purchaseProduct") return this.createPurchaseProduct(values);
     if (entity === "supplier") this.need("purchase");
     const recordId = values.id ? id.parse(values.id) : undefined;
     let parsed: Row;
@@ -429,7 +488,7 @@ export class StoreService {
             brandName: z.string().trim().max(250).optional(),
             categoryId: id.nullable().optional(),
             description: note,
-            image: imageData.default(""),
+            image: imageData.optional(),
             active: z.boolean().default(true),
           })
           .parse(values);
@@ -530,6 +589,27 @@ export class StoreService {
         );
       let openingStock = 0;
       if (entity === "variant") {
+        const product = await tx.product.findUniqueOrThrow({
+          where: { id: parsed.productId },
+          select: { category: { select: { name: true } } },
+        });
+        const sizes = categorySizes(product.category?.name);
+        if (sizes.length) {
+          const size = sizes.find(
+            (label) => label.toLowerCase() === parsed.packageSize.toLowerCase(),
+          );
+          if (size) parsed.packageSize = size;
+          else {
+            const existing = recordId
+              ? await tx.productVariant.findUnique({ where: { id: recordId } })
+              : null;
+            assert(
+              existing?.productId === parsed.productId &&
+                existing?.packageSize === parsed.packageSize,
+              "Choose a package size from " + sizes.join(", "),
+            );
+          }
+        }
         openingStock = parsed.openingStock;
         delete parsed.openingStock;
       }
@@ -888,7 +968,7 @@ export class StoreService {
     const customer = p.kind === "customer";
     if (!customer) this.need("purchase");
     if (!p.repayment) this.need("accounts");
-    assert(p.amount > 0, "Enter a positive amount");
+    assert(m(p.amount) > 0, "Enter at least 0.01");
     return this.transaction(async (tx) => {
       const party = customer
         ? await tx.customer.findUniqueOrThrow({ where: { id: p.partyId } })
@@ -946,7 +1026,7 @@ export class StoreService {
       })
       .parse(data);
     if (p.kind === "supplier") this.need("purchase");
-    assert(p.amount > 0, "Payment must be greater than zero");
+    assert(m(p.amount) > 0, "Payment must be greater than zero");
     return this.transaction(async (tx) => {
       const value = m(p.amount),
         customer = p.kind === "customer";
@@ -1237,12 +1317,40 @@ export class StoreService {
       return row;
     });
   }
+  private async changeSaleHistory(data: unknown, remove: boolean) {
+    this.need("sale");
+    assert(
+      this.user?.role === "Admin",
+      "Only an administrator can delete or restore sales",
+    );
+    const p = z.object({ id, number: text }).parse(data);
+    return this.transaction(async (tx) => {
+      const updated = await tx.sale.updateMany({
+        where: {
+          id: p.id,
+          number: p.number,
+          deletedAt: remove ? null : { not: null },
+        },
+        data: { deletedAt: remove ? new Date() : null },
+      });
+      assert(
+        updated.count === 1,
+        "This invoice has changed. Refresh Sales History.",
+      );
+      await this.audit(tx, remove ? "DELETE_SALE" : "RESTORE_SALE", p.number, {
+        saleId: p.id,
+      });
+      return true;
+    });
+  }
   async returnInvoice(data: unknown) {
     this.need("returns");
     const p = z
       .object({
         type: z.enum(["SALE", "PURCHASE"]),
         invoiceId: id,
+        expectedReturns: z.number().int().nonnegative().optional(),
+        expectedRefund: z.number().int().nonnegative().optional(),
         reason: text,
         accountId: id,
         items: z
@@ -1275,6 +1383,17 @@ export class StoreService {
         isSale || invoice.status === "RECEIVED",
         "Only received purchases can be returned",
       );
+      assert(
+        p.expectedReturns === undefined ||
+          p.expectedReturns === invoice.returns.length,
+        "Invoice updated. Reopen the return to check the remaining quantities.",
+      );
+      const credits = isSale
+        ? returnValues(
+            invoice,
+            new Map(p.items.map((i) => [i.itemId, q(i.quantity)])),
+          )
+        : null;
       const items: Row[] = [];
       let total = 0,
         cogs = 0;
@@ -1288,13 +1407,11 @@ export class StoreService {
           "Return quantity exceeds the remaining original quantity",
         );
         const netLine = isSale
-          ? original.total -
-            Math.round(
-              (invoice.discount * original.total) / (invoice.subtotal || 1),
-            )
+          ? 0
           : Math.round((original.landedCost * original.quantity) / 1000);
-        const value =
-          qty + returned === original.quantity
+        const value = credits
+          ? credits.get(original.id)!
+          : qty + returned === original.quantity
             ? netLine - sum(original.returnItems, "total")
             : Math.round((netLine * qty) / original.quantity);
         let cost = lineTotal(isSale ? original.cost : original.landedCost, qty);
@@ -1331,7 +1448,7 @@ export class StoreService {
               .reduce((s, x) => s + q(x.quantity), 0) ===
           i.quantity,
       );
-      if (allFinal) {
+      if (allFinal && !isSale) {
         const difference =
           invoice.total - sum(invoice.returns, "total") - total;
         items[items.length - 1].total += difference;
@@ -1341,6 +1458,10 @@ export class StoreService {
         netPaid =
           sum(invoice.payments, "amount") - sum(invoice.returns, "refund");
       const refund = Math.max(0, netPaid - (net - total));
+      assert(
+        p.expectedRefund === undefined || p.expectedRefund === refund,
+        "Payment changed. Reopen the return to check the refund.",
+      );
       const number = ref(isSale ? "SR" : "PR");
       const row = await tx.return.create({
         data: {
@@ -1454,9 +1575,7 @@ export class StoreService {
     this.need("sale");
     const p = z.object({ return: z.unknown(), sale: z.unknown() }).parse(data);
     return this.transaction(async (tx) => {
-      const child = new StoreService(tx as PrismaClient);
-      child.user = this.user;
-      child.transaction = async (work) => work(tx);
+      const child = this.withinTransaction(tx);
       const returned = await child.returnInvoice(p.return);
       assert(returned.type === "SALE", "Only sales may be exchanged");
       const sale = await child.sale(p.sale);
@@ -1613,7 +1732,7 @@ export class StoreService {
         printCopies,
         autoPrint: settings.autoPrint,
       },
-      categories,
+      categories: orderedCategories(categories),
       variants: variants.map((v) => ({ ...v, cost: 0 })),
       customers: customers.map((c) => ({
         ...c,
@@ -1831,7 +1950,7 @@ export class StoreService {
       newCustomers,
       settings,
       brands,
-      categories,
+      categories: orderedCategories(categories),
       units,
       products: productRows,
       variants,
@@ -1890,6 +2009,9 @@ export class StoreService {
         return this.recipe(payload);
       case "batch":
         return this.batch(payload);
+      case "deleteSale":
+      case "restoreSale":
+        return this.changeSaleHistory(payload, action === "deleteSale");
       case "return":
         return this.returnInvoice(payload);
       case "exchange":

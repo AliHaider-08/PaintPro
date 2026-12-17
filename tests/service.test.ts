@@ -1,3 +1,4 @@
+import { storeCategories } from "../electron/store-categories";
 import { describe, it, expect, afterEach } from "vitest";
 import { initialize } from "../electron/database";
 import { StoreService } from "../electron/service";
@@ -26,6 +27,7 @@ async function fixture(stock = 20) {
     shopName: "Test Store",
     currency: "PKR",
   });
+  await s.login({ username: "admin", password: "testing-secret-123" });
   const brand = await s.saveMaster({
       entity: "brand",
       values: { name: "Test Brand" },
@@ -142,13 +144,84 @@ describe("PaintPro transactional operations", () => {
     ).rejects.toThrow();
     expect(await f.s.db.productVariant.count()).toBe(2);
   });
+  it.each(["customer", "supplier"] as const)(
+    "keeps %s cash loans separate from unpaid invoices through settlement",
+    async (kind) => {
+      const f = await fixture();
+      const customer = kind === "customer";
+      if (customer) await f.sale(1, 50);
+      else
+        await f.s.purchase({
+          supplierId: f.supplier.id,
+          items: [{ variantId: f.variant.id, quantity: 1, price: 100 }],
+          discount: 0,
+          charges: 0,
+          payment: { amount: 0, accountId: f.account.id },
+        });
+      const before = await f.s.snapshot();
+      const cash = before.accounts.find((a) => a.id === f.account.id)!.balance;
+      const record = (amount: number, repayment = true) =>
+        f.s.loan({
+          kind,
+          partyId: f[kind].id,
+          accountId: f.account.id,
+          amount,
+          repayment,
+        });
+      async function verify(loan: number, entries: number) {
+        const snapshot = await f.s.snapshot();
+        const party = customer ? snapshot.customers[0] : snapshot.suppliers[0];
+        expect(party.loanBalance).toBe(loan);
+        expect(party.balance).toBe(10000 + loan);
+        expect(party.loans).toHaveLength(entries);
+        expect(
+          (customer ? snapshot.sales : snapshot.purchases)[0].outstanding,
+        ).toBe(10000);
+        expect(
+          snapshot.accounts.find((a) => a.id === f.account.id)!.balance,
+        ).toBe(cash + (customer ? -loan : loan));
+        expect(snapshot.variants[0].stock?.quantity).toBe(
+          before.variants[0].stock?.quantity,
+        );
+      }
+      await expect(record(0.0000001, false)).rejects.toThrow();
+      await record(85.25, false);
+      await verify(8525, 1);
+      await record(35.2);
+      await verify(5005, 2);
+      await expect(record(50.06)).rejects.toThrow("exceeds");
+      await verify(5005, 2);
+      await record(50.05);
+      await verify(0, 3);
+      await expect(record(0.01)).rejects.toThrow("exceeds");
+      const ledger = await report(f.s, {
+        name: customer ? "Customer ledgers" : "Supplier ledgers",
+        from: "2020-01-01",
+        to: "2099-12-31",
+      });
+      expect(ledger.rows.at(-1)?.Balance).toBe("PKR 100.00");
+      expect(
+        ledger.rows.filter((r) =>
+          r.Reference.includes(
+            customer ? "Repayment from customer" : "Repayment to supplier",
+          ),
+        ),
+      ).toHaveLength(2);
+    },
+  );
   it("tracks cash loans independently of trade credit and rejects overpayment", async () => {
     const f = await fixture();
     await f.sale(1, 50);
-    const record = {kind:"customer", partyId:f.customer.id, accountId:f.account.id};
-    await f.s.loan({...record,amount:75,repayment:false});
-    await f.s.loan({...record,amount:25,repayment:true});
-    await expect(f.s.loan({...record,amount:51,repayment:true})).rejects.toThrow("exceeds");
+    const record = {
+      kind: "customer",
+      partyId: f.customer.id,
+      accountId: f.account.id,
+    };
+    await f.s.loan({ ...record, amount: 75, repayment: false });
+    await f.s.loan({ ...record, amount: 25, repayment: true });
+    await expect(
+      f.s.loan({ ...record, amount: 51, repayment: true }),
+    ).rejects.toThrow("exceeds");
     const snapshot = await f.s.snapshot();
     expect(snapshot.sales[0].outstanding).toBe(10000);
     expect(snapshot.customers[0].loanBalance).toBe(5000);
@@ -413,6 +486,166 @@ describe("PaintPro transactional operations", () => {
     expect(await f.s.db.mixingBatch.count()).toBe(0);
     expect(await f.s.db.product.count()).toBe(1);
   });
+  it("refunds cash exactly across split returns and refuses stale submissions", async () => {
+    const f = await fixture();
+    const sale = await f.sale(4, 0.02, 599.98);
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    const request = {
+      type: "SALE",
+      invoiceId: sale.id,
+      reason: "Unused",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 1 }],
+    };
+    await expect(
+      f.s.returnInvoice({ ...request, expectedRefund: 0 }),
+    ).rejects.toThrow("Payment changed");
+    const credits: number[] = [];
+    for (let n = 0; n < 4; n++) {
+      const row = await f.s.returnInvoice({ ...request, expectedReturns: n });
+      expect(row.refund).toBe(row.total);
+      credits.push(row.total);
+      if (!n)
+        await expect(
+          f.s.returnInvoice({ ...request, expectedReturns: 0 }),
+        ).rejects.toThrow("Invoice updated");
+    }
+    expect(credits).toEqual([1, 0, 1, 0]);
+    const state = await f.s.snapshot();
+    expect(state.accounts[0].balance).toBe(0);
+    expect(state.variants[0].stock?.quantity).toBe(20000);
+    expect(state.sales[0].outstanding).toBe(0);
+    for (const size of ["58", "80", "A5", "A4"]) {
+      const bill = await invoiceHtml(f.s, sale.id, size);
+      expect(bill).toContain("Returned 4");
+      expect(bill).toContain("Kept 0");
+      expect(bill).toContain("Refunded");
+    }
+  });
+  it("reduces Udhaar before paying back cash on the same return", async () => {
+    const f = await fixture();
+    const sale = await f.sale(3, 300);
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    const row = await f.s.returnInvoice({
+      type: "SALE",
+      invoiceId: sale.id,
+      reason: "Unused",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 2 }],
+    });
+    expect(row.refund).toBe(15000);
+    const state = await f.s.snapshot();
+    expect(state.customers[0].balance).toBe(0);
+    expect(state.accounts[0].balance).toBe(15000);
+    expect(state.variants[0].stock?.quantity).toBe(19000);
+  });
+  it("lists the store categories first and preserves custom categories", async () => {
+    const f = await fixture();
+    const names = (await f.s.snapshot()).categories.map((c) => c.name);
+    expect(storeCategories).toHaveLength(23);
+    expect(names.slice(0, 23)).toEqual(storeCategories);
+    expect(names).toContain("Test Category");
+    expect(names).toContain("Sheet");
+    expect(names).not.toContain("Oil");
+    expect(names).not.toContain("Spray Paint");
+    expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(
+      names.length,
+    );
+  });
+  it("creates a purchase product and pack together without posting stock", async () => {
+    const f = await fixture();
+    const category = await f.s.db.category.findUniqueOrThrow({
+      where: { name: "Paint" },
+    });
+    const values = {
+      name: "Fresh enamel",
+      brandName: "New brand",
+      categoryId: category.id,
+      unitId: f.unit.id,
+      capacity: 4,
+      quantity: 5,
+      cost: 80,
+      retail: 120,
+    };
+    const add = (packageSize: string) =>
+      f.s.saveMaster({
+        entity: "purchaseProduct",
+        values: { ...values, packageSize },
+      });
+    await expect(add("Bucket")).rejects.toThrow("Choose a package size");
+    expect(await f.s.db.product.count({ where: { name: values.name } })).toBe(
+      0,
+    );
+    expect(
+      await f.s.db.brand.count({ where: { name: values.brandName } }),
+    ).toBe(0);
+    const pack = await add("Gallon");
+    const fresh = (await f.s.snapshot()).variants.find(
+      (v) => v.id === pack.id,
+    )!;
+    expect(fresh.wholesale).toBe(fresh.retail);
+    expect(fresh.stock?.quantity ?? 0).toBe(0);
+    expect(fresh.product.brand?.name).toBe(values.brandName);
+  });
+  it("keeps pack choices, stock and sale prices separate by category", async () => {
+    const f = await fixture();
+    const categories = await f.s.db.category.findMany();
+    const units = await f.s.db.unit.findMany();
+    for (const name of ["Paint", "Paint Oil", "Distemper", "Sheet"]) {
+      const matches = categories.filter((c) => c.name === name);
+      expect(matches).toHaveLength(1);
+      const product = await f.s.saveMaster({
+        entity: "product",
+        values: { name: "Sample " + name, categoryId: matches[0].id },
+      });
+      const paint = ["Paint", "Paint Oil"].includes(name);
+      const make = (packageSize: string, retail: number) =>
+        f.s.saveMaster({
+          entity: "variant",
+          values: {
+            productId: product.id,
+            packageSize,
+            unitId: units.find(
+              (u) => u.symbol === (packageSize === "Pound" ? "kg" : "L"),
+            )!.id,
+            capacity: packageSize === "Gallon" ? 4 : 1,
+            cost: 20,
+            retail,
+            wholesale: 25,
+          },
+        });
+      await expect(make(paint ? "Bucket" : "Pound", 40)).rejects.toThrow(
+        "Choose a package size",
+      );
+      const gallon = await make("Gallon", 100);
+      const quarter = await make("Quarter", 30);
+      await make(paint ? "Pound" : "Bucket", 50);
+      await f.s.purchase({
+        supplierId: f.supplier.id,
+        status: "RECEIVED",
+        items: [
+          { variantId: gallon.id, quantity: 4, price: 20 },
+          { variantId: quarter.id, quantity: 3, price: 20 },
+        ],
+        payment: { amount: 140, accountId: f.account.id },
+      });
+      const bill = await f.s.sale({
+        mode: "Retail",
+        items: [{ variantId: quarter.id, quantity: 1 }],
+        payment: { amount: 30, accountId: f.account.id },
+      });
+      const view = await f.s.snapshot();
+      expect(
+        view.variants.find((v) => v.id === gallon.id)?.stock?.quantity,
+      ).toBe(4000);
+      expect(
+        view.variants.find((v) => v.id === quarter.id)?.stock?.quantity,
+      ).toBe(2000);
+      expect(
+        view.sales.find((v) => v.id === bill.id)?.items[0].description,
+      ).toContain("Quarter");
+    }
+  });
   it("returns discounted credit sales, restores stock, and refunds only overpaid amounts", async () => {
     const f = await fixture();
     const sale = await f.sale(2, 100, 20);
@@ -553,6 +786,44 @@ describe("PaintPro transactional operations", () => {
     await expect(
       f.s.closing({ accountId: f.account.id, counted: 99 }),
     ).rejects.toThrow();
+  });
+  it("allows only Admin to delete and restore history without repeating a partial return", async () => {
+    const f = await fixture();
+    const sale = await f.sale(3, 350);
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    await f.s.returnInvoice({
+      type: "SALE",
+      invoiceId: sale.id,
+      reason: "Unused",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 1 }],
+    });
+    const key = { id: sale.id, number: sale.number };
+    const admin = f.s.user!;
+    for (const role of ["Cashier", "Manager"]) {
+      f.s.user = { ...admin, role };
+      for (const action of ["deleteSale", "restoreSale"])
+        await expect(f.s.execute(action, key)).rejects.toThrow("administrator");
+    }
+    f.s.user = admin;
+    const before = await f.s.snapshot();
+    await f.s.execute("deleteSale", key);
+    await expect(f.s.execute("deleteSale", key)).rejects.toThrow("changed");
+    await f.s.db.$disconnect();
+    f.s.db = await initialize(f.file, f.migrations);
+    const after = await f.s.snapshot();
+    expect(after.sales[0].deletedAt).toBeTruthy();
+    expect(after.accounts[0].balance).toEqual(before.accounts[0].balance);
+    expect(after.customers[0].balance).toEqual(before.customers[0].balance);
+    expect(after.variants[0].stock).toEqual(before.variants[0].stock);
+    expect(after.returns).toEqual(before.returns);
+    await f.s.execute("restoreSale", key);
+    expect((await f.s.snapshot()).sales[0].deletedAt).toBeNull();
+    expect(
+      await f.s.db.auditLog.count({
+        where: { action: { in: ["DELETE_SALE", "RESTORE_SALE"] } },
+      }),
+    ).toBe(2);
   });
   it("enforces cashier permissions and redacts profit data", async () => {
     const f = await fixture();
@@ -963,8 +1234,13 @@ describe("PaintPro transactional operations", () => {
     await copyFile(back.path, file);
     const legacy = openDatabase(file);
     try {
-      await legacy.$executeRawUnsafe("ALTER TABLE suppliers DROP COLUMN brandId");
-      await legacy.$executeRawUnsafe("ALTER TABLE categories DROP COLUMN image");
+      await legacy.$executeRawUnsafe("ALTER TABLE sales DROP COLUMN deletedAt");
+      await legacy.$executeRawUnsafe(
+        "ALTER TABLE suppliers DROP COLUMN brandId",
+      );
+      await legacy.$executeRawUnsafe(
+        "ALTER TABLE categories DROP COLUMN image",
+      );
       await legacy.$executeRawUnsafe("DROP TABLE loan_entries");
       await legacy.$executeRawUnsafe("DROP TABLE customer_order_items");
       await legacy.$executeRawUnsafe("DROP TABLE customer_orders");

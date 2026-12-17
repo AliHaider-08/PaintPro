@@ -1,3 +1,5 @@
+import { loanLabel } from "./loan-label";
+import { saleLineValues } from "./return-values";
 import { StoreService, Row } from "./service";
 import { sum, lineTotal } from "./validation";
 import { z } from "zod";
@@ -102,13 +104,9 @@ export async function report(service: StoreService, input: unknown) {
           : null;
     for (const sale of sales.filter((i) => !mode || i.mode === mode))
       if (p.name.includes("-wise")) {
-        let allocated = 0;
-        sale.items.forEach((i, index) => {
-          const net =
-            index === sale.items.length - 1
-              ? sale.total - allocated
-              : Math.round((i.total * sale.total) / (sale.subtotal || 1));
-          allocated += net;
+        const values = saleLineValues(sale.items, sale.total, sale.subtotal);
+        sale.items.forEach((i) => {
+          const net = values.get(i.id)!;
           add(group(sale, i), net, 0, i.quantity);
         });
       } else add(group(sale), sale.total, 0, sum(sale.items, "quantity"));
@@ -224,7 +222,7 @@ export async function report(service: StoreService, input: unknown) {
         events.push(
           ...party.loans.map((i) => ({
             at: i.createdAt,
-            reference: i.reference,
+            reference: loanLabel(customer, i.amount) + " · " + i.reference,
             debit: Math.max(i.amount, 0),
             credit: Math.max(-i.amount, 0),
           })),

@@ -199,6 +199,7 @@ model CustomerOrderItem {
   @@map("customer_order_items")
 }
 model Sale {
+  deletedAt DateTime?
   order CustomerOrder?
   id Int @id @default(autoincrement())
   number String @unique

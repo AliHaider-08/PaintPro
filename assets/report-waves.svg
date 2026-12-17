@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 200" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="rose" x1="0" y1="0" x2="1" y2=".18">
+      <stop stop-color="#fbaad8" stop-opacity="0"/>
+      <stop offset=".4" stop-color="#f9acd1" stop-opacity=".42"/>
+      <stop offset=".68" stop-color="#f79bc8" stop-opacity=".16"/>
+      <stop offset=".9" stop-color="#ee2974" stop-opacity=".64"/>
+      <stop offset="1" stop-color="#ffc2e0" stop-opacity=".29"/>
+    </linearGradient>
+    <linearGradient id="fade" x2="0" y2="1">
+      <stop offset=".5" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="m"><rect width="1200" height="200" fill="url(#fade)"/></mask>
+  </defs>
+  <g fill="url(#rose)" mask="url(#m)">
+    <path d="M0 175C230 149 223 -23 521 91S779 38 1039 56Q1150 33 1200 6V200H0Z" opacity=".45"/>
+    <path d="M0 183C227 198 289 -56 525 80S858 18 1200 42V200H0Z" opacity=".55"/>
+    <path d="M0 162C260 223 330 12 564 105S881 -25 1120 44L1200 69V200H0Z" opacity=".79"/>
+    <path d="M0 197C300 172 339 69 559 130S821 48 1014 46Q1125 45 1200 80L1200 200H0Z" opacity=".8"/>
+  </g>
+</svg>

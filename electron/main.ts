@@ -339,6 +339,8 @@ app.on("second-instance", () => {
 const writes = new Set([
   "saveMaster",
   "sale",
+  "deleteSale",
+  "restoreSale",
   "purchase",
   "receive",
   "loan",

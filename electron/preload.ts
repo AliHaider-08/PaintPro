@@ -8,6 +8,8 @@ const actions = new Set([
   "snapshot",
   "saveMaster",
   "sale",
+  "deleteSale",
+  "restoreSale",
   "purchase",
   "receive",
   "loan",

@@ -1,4 +1,4 @@
-# PaintPro 1.0.1
+# PaintPro 1.0.20
 
 Offline paint store management and POS for Windows 10/11 x64, developed by **Devzone System**.
 
@@ -26,7 +26,7 @@ The React interface must run inside Electron. Opening the Vite URL in a normal b
 npm run dist
 ```
 
-The NSIS installer is written to `release/PaintPro Setup 1.0.1.exe`. The unpacked application is `release/win-unpacked/PaintPro.exe`. The build includes the SQLite query engine and migration files; installation and operation require no external server. Internet is required only when installing build dependencies or downloading packaging tools for the first time.
+The NSIS installer is written to `release/PaintPro Setup 1.0.20.exe`. The unpacked application is `release/win-unpacked/PaintPro.exe`. The build includes the SQLite query engine and migration files; installation and operation require no external server. Internet is required only when installing build dependencies or downloading packaging tools for the first time.
 
 The generated installer is unsigned. Apply your organization's Windows code-signing certificate before commercial distribution. Signing credentials are deliberately not included in the source.
 

@@ -164,9 +164,10 @@ try {
     .locator(".sidebar")
     .getByRole("button", { name: "POS", exact: true })
     .click();
-  await page.locator(".global-search input").fill("QA");
-  assert.equal(await page.locator(".pos-search input").inputValue(), "QA");
-  await page.locator(".global-search input").clear();
+  await page.locator(".pos-clock").waitFor();
+  assert.equal(await page.locator(".global-search").count(), 0);
+  await page.keyboard.press("Control+k");
+  assert.equal(await page.locator(".pos-search input:focus").count(), 1);
   await page.locator(".pos-banner").waitFor();
   assert.equal(await page.locator("#discount").count(), 0);
   const denied = await page.evaluate(async () => {

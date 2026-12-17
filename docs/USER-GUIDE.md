@@ -2,12 +2,16 @@
 
 ## Set up the store
 
-1. Launch PaintPro. Create your own administrator username and a password of at least 10 characters. Keep this password in a safe place.
+1. Launch PaintPro. Create your own administrator username and a password of at least 10 characters. Keep this password in a safe place. Select **Create store**, then enter your username and password on the **Sign in** screen. Each subsequent launch opens **Sign in**. Remember me saves only your username.
 2. In Settings, enter shop identity, currency, contact details, logo and receipt footer. Changing the currency code changes display; it does not convert existing financial amounts. Set the currency before recording transactions.
 3. Add categories. Enter the product name and optional brand under Products, then add each packaging size separately.
 4. Enter purchase cost, retail and wholesale prices, and minimum stock for each packaging variant.
 5. Set actual package capacity in the unit's base measurement. A 20-liter bucket has capacity 20; a 16-liter bucket has capacity 16. Never use the word “bucket” as a capacity assumption.
 6. Create suppliers and customers. Enter opening balances once. Set a customer's credit limit before making credit sales; zero permits only fully paid sales. Add staff with the appropriate roles.
+
+## Category pack sizes
+
+In Categories, open a category, then select **Add package** for an existing product. Paint and Oil offer Gallon, Quarter and Pound. Distemper and Sheet offer Bucket, Gallon and Quarter. Choose the unit and enter the actual capacity printed on the pack. Save each size separately with its own prices and stock. Purchases and Point of Sale use these same packs.
 
 ## Quantities and money
 
@@ -17,7 +21,7 @@ Opening inventory is valued using the purchase cost entered on its variant. Purc
 
 ## Purchase and receive
 
-Create a supplier, then use Purchases → New purchase. Select products, quantities, costs, any discount and additional charges. Record the amount paid and its account, or leave it at zero for supplier credit.
+Create a supplier, then use Purchases → New purchase. Choose **New product & pack** to select the category, enter a name, check the supplier’s brand and enter the packaging, quantity and per-pack prices. An empty wholesale price uses the selling price. **Add to purchase** saves the product and pack in the catalog. Stock increases only when you receive the purchase. Select products, quantities, costs, any discount and additional charges. Record the amount paid and its account, or leave it at zero for supplier credit.
 
 Choose **Purchase order** when the goods have not arrived. Orders do not change stock or supplier debt. Click **Receive** once the goods arrive. Orders cannot be received twice. Enter the amount paid when receiving a purchase.
 
@@ -25,7 +29,7 @@ Choose **Purchase order** when the goods have not arrived. Orders do not change 
 
 1. Press **F2** to open POS.
 2. Search by product name or brand. Click the correct size, or press Enter when only one result matches.
-3. Adjust quantities. Choose retail or wholesale pricing. A customer-specific price takes precedence over either mode.
+3. Adjust quantities. The POS uses the standard selling price unless a customer-specific price is saved.
 4. Select a customer for partial or credit sales. Walk-in sales must be fully paid.
 5. Authorized staff can enter a fixed currency discount. Select cash, bank transfer or card and the matching account. PaintPro records the payment; it does not connect to a card terminal or banking gateway.
 6. Enter the amount received or click **Pay in full**. Press **F9** or click Complete sale.
@@ -37,7 +41,7 @@ The system rejects insufficient stock by default. Only managers and administrato
 
 In **Udhaar & Loans**, choose **Customer Udhaar** or **Supplier Udhaar**. Click **Collect** or **Pay** beside the name. Choose the invoice or opening balance. Enter an amount no greater than the amount outstanding and select the account. Multiple payments can settle one invoice. Collections do not add sales revenue; supplier settlements do not create operating expenses.
 
-Use **Lend to customer** or **Borrow from supplier** to record money separately from invoices. For repayments choose **Cash loan** under **Apply to**. Select **All balances** to find settled accounts.
+Use **Lend to customer** or **Borrow from supplier** to record money separately from invoices. Lending sends money out and borrowing brings money in. For repayments, filter by **With cash loans** and click **Collect** for customers or **Pay** for suppliers. Check **Apply to** and the remaining loan before recording payment. If both bills and loans are outstanding, the unfiltered view requires you to choose which one to settle. Select **All balances** to find settled accounts.
 
 Use the Statement action on a customer or supplier to see charges, payments, returns, refunds and the running balance.
 
@@ -52,9 +56,17 @@ Use the Statement action on a customer or supplier to see charges, payments, ret
 
 Version 1 performs manual mixing only. Ingredient quantities are measured by the operator.
 
+## Sales History
+
+Only the administrator can select **Delete** on a sale and confirm **Delete sale**. This removes the entry from Sales History and recent sales. Select **Deleted sales** and **Restore** to bring it back. Deleting does not cancel a sale, remove customer debt, or alter inventory, cash or reports. Use **Return** for goods received back. Filter by **Fully returned** or **Partially returned**, then select **View** for the returned quantity on each item.
+
 ## Returns, refunds and exchanges
 
-Open the original invoice in Sales History or Purchases. Click Return items and enter only the quantities being returned, a reason and a refund account. Previously returned quantities cannot be returned again. Original prices and discounts determine the value. A return first reduces unpaid debt; only an overpayment is refunded.
+Admins and managers can choose **Return** in Point of Sale and search by invoice number, customer or product. Choose **Return items** on the matching sale. You can also choose **Return** directly in Sales History, including for a sale made by a cashier.
+
+Enter the quantity for each product or choose **Return all remaining**. Review the return value, Udhaar reduction, refund and remaining due. Enter a reason and choose the refund account if money is due back. **Record return** updates stock and opens the revised invoice for printing. Hand the customer the displayed refund through the selected account. The software records this payout without moving money through a bank.
+
+Use the original invoice in Purchases for supplier returns. Previously returned quantities cannot be returned again. Original prices and discounts determine the value.
 
 Mark damaged customer returns so they do not become saleable stock. Undamaged returns restore stock. Purchase returns deduct stock and reduce supplier debt or record the supplier refund.
 
@@ -110,7 +122,7 @@ Practice on a separate test data directory before entering live records:
 
 - Create products with two different brand names and different package capacities.
 - Enter opening stock and receive a purchase, then inspect the ledger.
-- Search for a product by name and complete retail and wholesale sales.
+- Search for a product by name and complete a sale.
 - Record a partial sale and two collections; reconcile the statement.
 - Create a formula without changing stock, complete a batch and sell part of it.
 - Return an item, process an exchange and inspect both stock and cashbook.

@@ -98,25 +98,47 @@ export async function invoiceHtml(
       id,
       ...(service.user?.role === "Cashier" ? { userId: service.user.id } : {}),
     },
-    include: { customer: true, items: true, payments: true, returns: true },
+    include: {
+      customer: true,
+      items: { include: { returnItems: true } },
+      payments: true,
+      returns: true,
+    },
   });
   const money = (v: number) =>
     `${escape(settings.currency)} ${(v / 100).toFixed(2)}`;
   const returned = sum(sale.returns, "total"),
     paid = sum(sale.payments, "amount") - sum(sale.returns, "refund");
   const balance = sale.total - returned - paid;
+  const refund = sum(sale.returns, "refund");
+  const productLabel = (i: (typeof sale.items)[number]) => {
+    const count = sum(i.returnItems, "quantity");
+    return (
+      escape(i.description) +
+      (count
+        ? `<br><small>Returned ${count / 1000} · Kept ${(i.quantity - count) / 1000}</small>`
+        : "")
+    );
+  };
   const paymentLabel =
-    balance > 0 ? (paid > 0 ? "Partial payment · Udhaar" : "Udhaar") : "Paid";
+    sale.returns.length &&
+    sale.items.every((i) => sum(i.returnItems, "quantity") === i.quantity)
+      ? "Returned"
+      : balance > 0
+        ? paid > 0
+          ? "Partial payment · Udhaar"
+          : "Udhaar"
+        : "Paid";
   const receipt = sale.items
     .map(
       (i) =>
-        `<section class="receipt-line"><strong>${escape(i.description)}</strong><div><span>${i.quantity / 1000} × ${(i.price / 100).toFixed(2)}</span><b>${(i.total / 100).toFixed(2)}</b></div></section>`,
+        `<section class="receipt-line"><strong>${productLabel(i)}</strong><div><span>${i.quantity / 1000} × ${(i.price / 100).toFixed(2)}</span><b>${(i.total / 100).toFixed(2)}</b></div></section>`,
     )
     .join("");
   return documentHtml(
     `Invoice ${sale.number}`,
     settings,
-    `<section class="summary"><div><h2>Invoice ${escape(sale.number)}</h2><p>${escape(new Date(sale.createdAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }))} · ${escape(sale.mode)}</p><p class="status">${paymentLabel}</p></div><div><strong>Customer</strong><p>${escape(sale.customer?.name || "Walk-in customer")}</p><p>${escape(sale.customer?.phone || "")} ${escape(sale.customer?.address || "")}</p></div></section>${width === "58" || width === "80" ? receipt : `<table><thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>${sale.items.map((i) => `<tr><td>${escape(i.description)}</td><td class="numeric">${i.quantity / 1000}</td><td class="numeric">${money(i.price)}</td><td class="numeric">${money(i.total)}</td></tr>`).join("")}</tbody></table>`}<div class="totals"><p><span>Subtotal</span><b>${money(sale.subtotal)}</b></p><p><span>Discount</span><b>${money(sale.discount)}</b></p><p><span>Returns</span><b>${money(returned)}</b></p><p><span>Grand total</span><b>${money(sale.total - returned)}</b></p><p><span>Net paid</span><b>${money(paid)}</b></p><p><span>Outstanding</span><b>${money(balance)}</b></p></div><p>Payment: ${escape([...new Set(sale.payments.map((p) => p.method))].join(", ") || (balance > 0 ? "Udhaar" : "—"))}</p>`,
+    `<section class="summary"><div><h2>Invoice ${escape(sale.number)}</h2><p>${escape(new Date(sale.createdAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }))} · ${escape(sale.mode)}</p><p class="status">${paymentLabel}</p></div><div><strong>Customer</strong><p>${escape(sale.customer?.name || "Walk-in customer")}</p><p>${escape(sale.customer?.phone || "")} ${escape(sale.customer?.address || "")}</p></div></section>${width === "58" || width === "80" ? receipt : `<table><thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>${sale.items.map((i) => `<tr><td>${productLabel(i)}</td><td class="numeric">${i.quantity / 1000}</td><td class="numeric">${money(i.price)}</td><td class="numeric">${money(i.total)}</td></tr>`).join("")}</tbody></table>`}<div class="totals"><p><span>Subtotal</span><b>${money(sale.subtotal)}</b></p><p><span>Discount</span><b>${money(sale.discount)}</b></p><p><span>Returns</span><b>${money(returned)}</b></p><p><span>Grand total</span><b>${money(sale.total - returned)}</b></p>${refund ? `<p><span>Refunded</span><b>${money(refund)}</b></p>` : ""}<p><span>Net paid</span><b>${money(paid)}</b></p><p><span>Outstanding</span><b>${money(balance)}</b></p></div><p>Payment: ${escape([...new Set(sale.payments.map((p) => p.method))].join(", ") || (balance > 0 ? "Udhaar" : "—"))}</p>`,
     width,
     true,
   );

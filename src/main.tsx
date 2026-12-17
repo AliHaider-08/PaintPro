@@ -1,3 +1,6 @@
+import { loanLabel } from "../electron/loan-label";
+import { categorySizes } from "../electron/category-sizes";
+import { returnValues } from "../electron/return-values";
 import React, {
   useEffect,
   useState,
@@ -11,7 +14,6 @@ import {
   LayoutGrid,
   ChevronDown,
   CreditCard,
-  Tag,
   ShoppingCart,
   Receipt,
   Package,
@@ -21,7 +23,16 @@ import {
   ClipboardList,
   Truck,
   Building2,
+  Phone,
+  MapPin,
+  Image as ImageIcon,
+  Ruler,
+  Pencil,
+  Tag,
+  CircleUserRound,
+  CircleDollarSign,
   Users,
+  Banknote,
   Wallet,
   ArrowDownLeft,
   ArrowUpRight,
@@ -150,7 +161,9 @@ function Modal({ title, description, children, onClose, wide = false }: any) {
         ) || [],
       );
     const first =
-      focusable().find((e) => e.tagName === "INPUT") || focusable()[0];
+      root.current?.querySelector<HTMLElement>("[data-first-field]") ||
+      focusable().find((e) => e.tagName === "INPUT") ||
+      focusable()[0];
     first?.focus();
     const fn = (e: KeyboardEvent) => {
       const dialogs = document.querySelectorAll('[role="dialog"]');
@@ -223,7 +236,7 @@ function Field({ label, children, hint }: any) {
     </label>
   );
 }
-function Table({ rows, columns, empty, actions, onRow }: any) {
+function Table({ rows, columns, empty, actions, onRow, actionsLabel = "Actions" }: any) {
   const [page, setPage] = useState(0);
   useEffect(() => setPage(0), [rows.length]);
   const perPage = 12;
@@ -239,7 +252,7 @@ function Table({ rows, columns, empty, actions, onRow }: any) {
                 {columns.map((c: any) => (
                   <th key={c.key}>{c.label || c.key}</th>
                 ))}
-                {actions && <th className="right">Actions</th>}
+                {actions && <th className="right">{actionsLabel}</th>}
               </tr>
             </thead>
             <tbody>
@@ -355,27 +368,16 @@ function Stat({
     </div>
   );
 }
-function StoreBrand() {
-  return (
-    <div className="brand">
-      <div className="brand-image">
-        <img
-          className="brand-logo"
-          src={storeLogo}
-          alt="Adnan Paint Store"
-          width={2081}
-          height={756}
-        />
-      </div>
-    </div>
-  );
-}
 const usernameKey = "paintpro.rememberedUsername";
-function SignIn({
+function AuthPanel({
+  setup,
+  created,
   submit,
   error,
   busy,
 }: {
+  setup: boolean;
+  created: boolean;
   submit: (
     event: React.FormEvent<HTMLFormElement>,
     remember: boolean,
@@ -383,12 +385,14 @@ function SignIn({
   error: string;
   busy: boolean;
 }) {
-  const [saved] = useState(() => localStorage.getItem(usernameKey) || "");
+  const [saved] = useState(() =>
+    setup || created ? "" : localStorage.getItem(usernameKey) || "",
+  );
   const [remember, setRemember] = useState(Boolean(saved));
   const [visible, setVisible] = useState(false);
   const [help, setHelp] = useState(false);
   return (
-    <main className="signin">
+    <main className={setup ? "signin signup" : "signin"}>
       <div
         className="signin-art"
         role="img"
@@ -401,8 +405,51 @@ function SignIn({
             <LockKeyhole />
           </span>
         </div>
-        <h1>Sign in</h1>
-        <p>Access your account to continue</p>
+        <h1>{setup ? "Sign up" : "Sign in"}</h1>
+        <p role="status">
+          {setup
+            ? "Create your administrator account"
+            : created
+              ? "Account created. Sign in to continue."
+              : "Access your account to continue"}
+        </p>
+        {setup && (
+          <>
+            <div className="signin-input">
+              <UserRound aria-hidden="true" />
+              <input
+                name="name"
+                aria-label="Your name"
+                placeholder="Your name"
+                autoComplete="name"
+                autoFocus
+                required
+              />
+            </div>
+            <div className="signin-input">
+              <Store aria-hidden="true" />
+              <input
+                name="shopName"
+                aria-label="Shop name"
+                placeholder="Shop name"
+                defaultValue="Adnan Paint Store"
+                autoComplete="organization"
+                required
+              />
+            </div>
+            <div className="signin-input">
+              <Wallet aria-hidden="true" />
+              <select name="currency" aria-label="Currency">
+                <option value="PKR">PKR · Pakistani rupee</option>
+                <option value="USD">USD · US dollar</option>
+                <option value="AED">AED · UAE dirham</option>
+                <option value="GBP">GBP · British pound</option>
+                <option value="EUR">EUR · Euro</option>
+                <option value="INR">INR · Indian rupee</option>
+              </select>
+            </div>
+          </>
+        )}
         <div className="signin-input">
           <UserRound fill="currentColor" aria-hidden="true" />
           <input
@@ -411,7 +458,7 @@ function SignIn({
             placeholder="Username"
             defaultValue={saved}
             autoComplete="username"
-            autoFocus={!saved}
+            autoFocus={!setup && !saved}
             required
           />
         </div>
@@ -422,7 +469,9 @@ function SignIn({
             aria-label="Password"
             placeholder="Password"
             type={visible ? "text" : "password"}
-            autoComplete="current-password"
+            autoComplete={setup ? "new-password" : "current-password"}
+            minLength={setup ? 10 : undefined}
+            aria-describedby={setup ? "password-hint" : undefined}
             autoFocus={Boolean(saved)}
             maxLength={128}
             required
@@ -435,31 +484,37 @@ function SignIn({
             {visible ? <Eye /> : <EyeOff />}
           </button>
         </div>
-        <div className="signin-options">
-          <label title="Remember only the username on this device">
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(e) => {
-                setRemember(e.target.checked);
-                if (!e.target.checked) localStorage.removeItem(usernameKey);
-              }}
-            />
-            <Check aria-hidden="true" />
-            Remember me
-          </label>
-          <button type="button" onClick={() => setHelp(true)}>
-            Forgot Password?
-          </button>
-        </div>
+        {setup ? (
+          <small id="password-hint">
+            Use at least 10 characters for your password.
+          </small>
+        ) : (
+          <div className="signin-options">
+            <label title="Remember only the username on this device">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => {
+                  setRemember(e.target.checked);
+                  if (!e.target.checked) localStorage.removeItem(usernameKey);
+                }}
+              />
+              <Check aria-hidden="true" />
+              Remember me
+            </label>
+            <button type="button" onClick={() => setHelp(true)}>
+              Forgot Password?
+            </button>
+          </div>
+        )}
         {error && (
           <div role="alert" className="error">
             {error}
           </div>
         )}
         <button className="signin-submit" disabled={busy} type="submit">
-          <LogIn />
-          {busy ? "Please wait…" : "Sign in"}
+          {setup ? <ArrowRight /> : <LogIn />}
+          {busy ? "Please wait…" : setup ? "Create store" : "Sign in"}
         </button>
         <div className="signin-rule signin-caption">
           Your trusted paint store solution
@@ -486,6 +541,7 @@ function SignIn({
   );
 }
 function Auth({ setup, onDone }: any) {
+  const [created, setCreated] = useState(false);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const submit = async (
@@ -499,6 +555,10 @@ function Auth({ setup, onDone }: any) {
     setError("");
     try {
       await call(setup ? "setup" : "login", values);
+      if (setup) {
+        setCreated(true);
+        localStorage.removeItem(usernameKey);
+      }
       if (!setup && remember)
         localStorage.setItem(usernameKey, String(values.username).trim());
       await onDone();
@@ -508,73 +568,49 @@ function Auth({ setup, onDone }: any) {
       setBusy(false);
     }
   };
-  if (!setup) return <SignIn submit={submit} error={error} busy={busy} />;
   return (
-    <div className="auth">
-      <div className="auth-art">
-        <StoreBrand />
-        <div className="paint-ring one" />
-        <div className="paint-ring two" />
-      </div>
-      <div className="auth-form">
-        <div className="auth-form-inner">
-          <span className="login-icon">
-            <LockKeyhole size={24} />
-          </span>
-          <h2>Create administrator account</h2>
-          <form onSubmit={submit}>
-            <Field label="Your name">
-              <input name="name" required autoFocus />
-            </Field>
-            <Field label="Shop name">
-              <input
-                name="shopName"
-                defaultValue="Adnan Paint Store"
-                required
-              />
-            </Field>
-            <Field label="Currency">
-              <select name="currency">
-                <option value="PKR">PKR · Pakistani rupee</option>
-                <option value="USD">USD · US dollar</option>
-                <option value="AED">AED · UAE dirham</option>
-                <option value="GBP">GBP · British pound</option>
-                <option value="EUR">EUR · Euro</option>
-                <option value="INR">INR · Indian rupee</option>
-              </select>
-            </Field>
-
-            <Field label="Username">
-              <input name="username" autoComplete="username" required />
-            </Field>
-            <Field
-              label="Password"
-              hint="At least 10 characters. Keep your admin password safe."
-            >
-              <input
-                name="password"
-                type="password"
-                minLength={10}
-                maxLength={128}
-                autoComplete="new-password"
-                required
-              />
-            </Field>
-            {error && (
-              <div role="alert" className="error">
-                {error}
-              </div>
-            )}
-            <Button disabled={busy} kind="primary" className="full">
-              {busy ? "Please wait…" : "Create store"}
-              <ArrowRight size={17} />
-            </Button>
-          </form>
-        </div>
-      </div>
-    </div>
+    <AuthPanel
+      key={setup ? "setup" : "login"}
+      created={created}
+      setup={setup}
+      submit={submit}
+      error={error}
+      busy={busy}
+    />
   );
 }
+function StoreTime({ showClock }: { showClock: boolean }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    setNow(new Date());
+    const timer = window.setInterval(() => setNow(new Date()), showClock ? 1000 : 60000);
+    return () => window.clearInterval(timer);
+  }, [showClock]);
+
+  const hours = now.getHours();
+  const digits = (n: number) => String(n).padStart(2, "0");
+  return (
+    <>
+      {showClock && (
+        <time className="pos-clock" dateTime={now.toISOString()} aria-live="off">
+          <Clock aria-hidden="true" />
+          {digits(hours % 12 || 12)}:{digits(now.getMinutes())}:{digits(now.getSeconds())}
+          <span>{hours < 12 ? "AM" : "PM"}</span>
+        </time>
+      )}
+      <div className="store-date">
+        <CalendarDays size={22} />
+        {now.toLocaleDateString("en-US", {
+          weekday: "short",
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        })}
+      </div>
+    </>
+  );
+}
+
 function App() {
   const [status, setStatus] = useState<Row | null>(null),
     [data, setData] = useState<Row | null>(null),
@@ -786,32 +822,25 @@ function App() {
             page === "Point of Sale" ? "main-shell pos-shell" : "main-shell"
           }
         >
-          <header className="topbar">
-            <div className="global-search">
-              <Search size={17} />
-              <input
-                ref={searchRef}
-                value={globalSearch}
-                onChange={(e) => {
-                  setGlobalSearch(e.target.value);
-                  if (e.target.value && page !== "Point of Sale")
-                    setPage("Products");
-                }}
-                placeholder="Search products..."
-                aria-label="Search by product name or brand"
-                aria-keyshortcuts="Control+k"
-              />
-              {page === "Point of Sale" && <kbd>Ctrl + K</kbd>}
-            </div>
-            <div className="store-date">
-              <CalendarDays size={22} />
-              {new Date().toLocaleDateString("en-US", {
-                weekday: "short",
-                month: "short",
-                day: "numeric",
-                year: "numeric",
-              })}
-            </div>
+          <header className={page === "Inventory" ? "topbar inventory-bar" : "topbar"}>
+            {page !== "Point of Sale" && (
+              <div className="global-search">
+                <Search size={17} />
+                <input
+                  ref={searchRef}
+                  value={globalSearch}
+                  onChange={(e) => {
+                    setGlobalSearch(e.target.value);
+                    if (e.target.value)
+                      setPage("Products");
+                  }}
+                  placeholder="Search products..."
+                  aria-label="Search by product name or brand"
+                  aria-keyshortcuts="Control+k"
+                />
+              </div>
+            )}
+            <StoreTime showClock={page === "Point of Sale" || page === "Inventory"} />
             <div className="topbar-store">
               <Store size={22} />
               <span>{data!.settings.shopName}</span>
@@ -828,11 +857,15 @@ function App() {
               page !== "Sales History" &&
               page !== "Products" &&
               page !== "Categories" &&
+              page !== "Customers" &&
+              page !== "Reports" &&
+              page !== "Settings" &&
               ![
                 "Udhaar & Loans",
                 "Stock Adjustments",
                 "Inventory",
                 "Purchases",
+                "Suppliers",
               ].includes(page) && (
                 <div className="page-heading">
                   <h1>{page}</h1>
@@ -1371,7 +1404,7 @@ function Dashboard() {
           }
         >
           <Table
-            rows={d.sales.slice(0, 5)}
+            rows={d.sales.filter((s: Row) => !s.deletedAt).slice(0, 5)}
             columns={[
               { key: "number", label: "INVOICE", className: "mono" },
               {
@@ -1389,14 +1422,20 @@ function Dashboard() {
               {
                 key: "total",
                 label: "TOTAL",
-                render: (s: Row) => fmt(s.total),
+                render: (s: Row) => fmt(s.total - sum(s.returns, "total")),
               },
               {
                 key: "outstanding",
                 label: "STATUS",
                 render: (s: Row) => (
                   <Badge tone={s.outstanding ? "amber" : ""}>
-                    {s.outstanding ? "Outstanding" : "Paid"}
+                    {s.returns.length
+                      ? canReturn(s)
+                        ? "Partial return"
+                        : "Returned"
+                      : s.outstanding
+                        ? "Outstanding"
+                        : "Paid"}
                   </Badge>
                 ),
               },
@@ -1451,6 +1490,8 @@ function Dashboard() {
 }
 
 type FieldDef = {
+  icon?: typeof Store;
+  fallbackImage?: string;
   key: string;
   label: string;
   type?: string;
@@ -1517,11 +1558,6 @@ function fields(entity: string, d: Row): FieldDef[] {
       ];
     case "product":
       return [
-        ...common,
-        {
-          key: "brandName",
-          label: "Brand",
-        },
         {
           key: "categoryId",
           label: "Category",
@@ -1531,8 +1567,9 @@ function fields(entity: string, d: Row): FieldDef[] {
             ...options(d.categories),
           ],
         },
+        ...common,
+        { key: "brandName", label: "Brand" },
         { key: "description", label: "Description", type: "textarea" },
-        { key: "image", label: "Product image", type: "image" },
         { key: "active", label: "Active product", type: "checkbox" },
       ];
     case "variant":
@@ -1597,6 +1634,7 @@ function fields(entity: string, d: Row): FieldDef[] {
 }
 function DynamicForm({
   definitions,
+  catalog,
   initial = {},
   onSubmit,
   onClose,
@@ -1619,6 +1657,55 @@ function DynamicForm({
       ]),
     ),
   );
+  const productFor = (id: number) =>
+    catalog?.products.find((p: Row) => p.id === +id);
+  const sizes = categorySizes(productFor(values.productId)?.category?.name);
+  const legacy =
+    initial.id &&
+    +initial.productId === +values.productId &&
+    !sizes.includes(initial.packageSize);
+  const visibleFields: FieldDef[] = definitions.map((field: FieldDef) => {
+    if (!sizes.length) return field;
+    if (field.key === "packageSize")
+      return {
+        ...field,
+        type: "select",
+        options: [
+          { value: "", label: "Select size" },
+          ...sizes,
+          ...(legacy ? [initial.packageSize] : []),
+        ],
+      };
+    if (field.key === "capacity")
+      return {
+        ...field,
+        required: true,
+        hint: "Enter the actual amount per pack in the selected unit.",
+      };
+    return field;
+  });
+  function choose(field: string, value: string) {
+    const next = { ...values, [field]: value };
+    if (catalog && field === "productId") {
+      next.packageSize = "";
+      next.capacity = categorySizes(productFor(+value)?.category?.name).length
+        ? ""
+        : 1;
+      next.unitId = catalog.units[0]?.id;
+    }
+    if (field === "packageSize" && sizes.length) {
+      const symbol = value === "Pound" ? "kg" : "L";
+      next.unitId =
+        catalog.units.find((u: Row) => u.symbol === symbol)?.id ??
+        values.unitId;
+      next.capacity = "";
+      if (legacy && value === initial.packageSize) {
+        next.unitId = initial.unitId;
+        next.capacity = initial.capacity;
+      }
+    }
+    setValues(next);
+  }
   const [error, setError] = useState("");
   return (
     <form
@@ -1633,15 +1720,13 @@ function DynamicForm({
       }}
     >
       <div className="form-grid">
-        {definitions.map((f: FieldDef) => (
-          <Field key={f.key} label={f.label} hint={f.hint}>
+        {visibleFields.map((f: FieldDef) => (
+          <Field key={f.key} label={f.icon ? <><f.icon aria-hidden="true" />{f.label}</> : f.label} hint={f.hint}>
             {f.type === "select" ? (
               <select
                 required={f.required}
                 value={values[f.key]}
-                onChange={(e) =>
-                  setValues({ ...values, [f.key]: e.target.value })
-                }
+                onChange={(e) => choose(f.key, e.target.value)}
               >
                 {f.options?.map((o: any) => (
                   <option key={o.value ?? o} value={o.value ?? o}>
@@ -1658,7 +1743,7 @@ function DynamicForm({
               />
             ) : f.type === "image" ? (
               <div className="image-upload">
-                {values[f.key] && <img src={values[f.key]} />}
+                {(values[f.key] || f.fallbackImage) && <img alt={f.label + " preview"} src={values[f.key] || f.fallbackImage} />}
                 <input
                   type="file"
                   aria-label={f.label}
@@ -1681,13 +1766,13 @@ function DynamicForm({
                     reader.readAsDataURL(file);
                   }}
                 />
-                <button
+                {(!f.fallbackImage || values[f.key]) && <button
                   type="button"
                   className="link"
                   onClick={() => setValues({ ...values, [f.key]: "" })}
                 >
                   Clear image
-                </button>
+                </button>}
               </div>
             ) : (
               <input
@@ -1753,6 +1838,7 @@ function MasterEditor({
         definitions={fields(entity, data).filter(
           (f) => !purchasing || f.key !== "openingStock",
         )}
+        catalog={entity === "variant" ? data : undefined}
         initial={prepared}
         onClose={onClose}
         onSubmit={async (values: Row) => {
@@ -1788,7 +1874,33 @@ const categoryPictures = [
 function CategoryPicture({ category }: { category: Row }) {
   if (category.image)
     return <img className="category-picture" src={category.image} alt="" />;
-  const index = categoryPictures.indexOf(category.name.trim().toLowerCase());
+  const name = category.name.trim().toLowerCase();
+  const pictures: Record<string, string> = {
+    paint: "exterior paint",
+    oil: "enamel paint",
+    "oil paint": "enamel paint",
+    sheet: "interior emulsion",
+    "paint oil": "enamel paint",
+    brushes: "brushes, rollers & tools",
+    roller: "brushes, rollers & tools",
+    "roll buff": "brushes, rollers & tools",
+    "stick roller": "brushes, rollers & tools",
+    neel: "tints & colorants",
+    chuna: "wall putty & fillers",
+    turpentine: "thinners & solvents",
+    "paint spray": "spray paint",
+    "wall putty": "wall putty & fillers",
+    sunehri: "tints & colorants",
+    sealer: "primers & sealers",
+    primer: "primers & sealers",
+    "primer interior": "primers & sealers",
+    "primer exterior": "primers & sealers",
+    "red ox": "tints & colorants",
+    "red oxide primer": "primers & sealers",
+    "paint remover": "thinners & solvents",
+    "synthetic varnish": "wood stains & varnishes",
+  };
+  const index = categoryPictures.indexOf(pictures[name] ?? name);
   if (index < 0)
     return (
       <span className="category-picture" aria-hidden="true">
@@ -1805,6 +1917,17 @@ function CategoryPicture({ category }: { category: Row }) {
     />
   );
 }
+const categoryAliases: Record<string, string> = {
+  "paint oil": "oil paint",
+  turpentine: "tarpin tarpeen tarpin oil",
+  gilo: "glue",
+  sunehri: "sunheri",
+  "paint spray": "spray paint",
+  "primer interior": "interior primer",
+  "primer exterior": "exterior primer",
+  "red ox": "redox red oxide",
+  "red oxide primer": "redox primer",
+};
 function Categories() {
   const { data: d, can } = useApp();
   const [search, setSearch] = useState("");
@@ -1836,7 +1959,13 @@ function Categories() {
       return false;
     return (
       !query ||
-      [c.name, c.description, ...products.map((p) => p.name)]
+      [
+        c.name,
+        c.description,
+        categoryAliases[c.name.trim().toLowerCase()],
+        ...categorySizes(c.name),
+        ...products.map((p) => p.name),
+      ]
         .join(" ")
         .toLowerCase()
         .includes(query)
@@ -1941,6 +2070,13 @@ function Categories() {
                   </span>
                   <ChevronRight size={17} />
                 </button>
+                {categorySizes(c.name).length > 0 && (
+                  <div className="category-sizes">
+                    {categorySizes(c.name).map((size) => (
+                      <span key={size}>{size}</span>
+                    ))}
+                  </div>
+                )}
                 {can("catalog") && (
                   <div className="category-actions">
                     <button onClick={() => addProduct(c)}>
@@ -1972,11 +2108,34 @@ function Categories() {
       {current && (
         <Modal
           title={current.name}
-          description={current.description}
+          description={[
+            current.description,
+            categorySizes(current.name).join(" · "),
+          ]
+            .filter(Boolean)
+            .join(" — ")}
           onClose={() => setSelected(null)}
         >
           <Table
             rows={groups.get(current.id) ?? []}
+            actions={
+              can("catalog")
+                ? (p: Row) => (
+                    <Button
+                      kind="small"
+                      onClick={() => {
+                        setSelected(null);
+                        setEdit({
+                          entity: "variant",
+                          record: { productId: p.id },
+                        });
+                      }}
+                    >
+                      Add package
+                    </Button>
+                  )
+                : undefined
+            }
             columns={[
               { key: "name", label: "Product" },
               {
@@ -2014,6 +2173,7 @@ function Master({ entity }: any) {
     [search, setSearch] = useState(""),
     [edit, setEdit] = useState<Row | null>(null),
     [statement, setStatement] = useState<Row | null>(null);
+  const supplier = entity === "supplier";
   const plural: Row = {
     customer: "customers",
     supplier: "suppliers",
@@ -2024,7 +2184,11 @@ function Master({ entity }: any) {
   const columns: any[] = [
     {
       key: "name",
-      label: "NAME",
+      label: (
+        <span>
+          <CircleUserRound /> Name
+        </span>
+      ),
       render: (r: Row) => (
         <div className="cell-with-icon">
           <span className="mini-avatar">
@@ -2033,7 +2197,9 @@ function Master({ entity }: any) {
           <div className="cell-title">
             {r.name}
             {(r.phone || r.description) && (
-              <small>{r.phone || r.description}</small>
+              <small>
+                {r.phone && <Phone />} {r.phone || r.description}
+              </small>
             )}
           </div>
         </div>
@@ -2044,71 +2210,119 @@ function Master({ entity }: any) {
     columns.push(
       {
         key: "type",
-        label: entity === "supplier" ? "BRAND" : "TYPE",
+        label: (
+          <span>
+            <Tag /> {supplier ? "Brand" : "Type"}
+          </span>
+        ),
         render: (r: Row) => (
-          <Badge>
+          <Badge tone={supplier && r.balance > 0 ? "due" : ""}>
             {entity === "supplier" ? r.brand?.name || "Unassigned" : r.type}
           </Badge>
         ),
       },
       {
         key: "balance",
-        label: "OUTSTANDING",
-        render: (r: Row) => fmt(r.balance),
+        label: (
+          <span>
+            <CircleDollarSign /> Outstanding
+          </span>
+        ),
+        render: (r: Row) =>
+          r.balance > 0 ? <strong>{fmt(r.balance)}</strong> : fmt(r.balance),
       },
     );
     if (entity === "customer")
       columns.push({
         key: "creditLimit",
-        label: "CREDIT LIMIT",
+        label: (
+          <span>
+            <CreditCard /> Credit limit
+          </span>
+        ),
         render: (r: Row) => fmt(r.creditLimit),
       });
   }
-  const allowed = ["customer", "supplier"].includes(entity)
-    ? can("parties")
-    : can("catalog");
+  const allowed = can("parties");
+  const addButton = allowed && (
+    <Button kind="primary" onClick={() => setEdit({})}>
+      <Plus size={17} /> Add {entity}
+    </Button>
+  );
   return (
     <>
-      <div className="page-toolbar">
-        <SearchBox
-          value={search}
-          onChange={setSearch}
-          placeholder={`Search ${plural[entity]}…`}
-        />
-        <span className="toolbar-spacer" />
-        <Badge>
-          {rows.length} {plural[entity]}
-        </Badge>
-        {allowed && (
-          <Button kind="primary" onClick={() => setEdit({})}>
-            <Plus size={17} />
-            Add {entity}
-          </Button>
-        )}
-      </div>
-      <div className="card">
-        <Table
-          rows={rows}
-          columns={columns}
-          actions={(r: Row) => (
-            <>
-              {["customer", "supplier"].includes(entity) && (
-                <Button kind="text" onClick={() => setStatement(r)}>
-                  Statement
-                </Button>
-              )}
-              {allowed && (
-                <Button kind="small" onClick={() => setEdit(r)}>
-                  Edit
-                </Button>
-              )}
-            </>
+      <div className={`party-directory ${entity}-directory`}>
+        <header className="party-banner">
+          <Users aria-hidden="true" />
+          <div>
+            <h1>{supplier ? "Suppliers" : "Customers"}</h1>
+            <p>
+              {supplier
+                ? "Manage your suppliers easily"
+                : "Manage your customers"}
+            </p>
+          </div>
+        </header>
+        <div className="page-toolbar">
+          <SearchBox
+            value={search}
+            onChange={setSearch}
+            aria-label={`Search ${plural[entity]}`}
+            placeholder={supplier ? "Search suppliers…" : "Search customer…"}
+          />
+          <span className="toolbar-spacer" />
+          {supplier && (
+            <Badge>
+              {rows.length} {rows.length === 1 ? "supplier" : "suppliers"}
+            </Badge>
           )}
-          empty={{
-            title: `Add your first ${entity}`,
-            text: `Create ${plural[entity]} to organize your business.`,
-          }}
-        />
+          {addButton}
+        </div>
+        <div className="card">
+          <Table
+            rows={rows}
+            columns={columns}
+            actionsLabel={
+              <span>
+                <Settings /> Actions
+              </span>
+            }
+            actions={(r: Row) => (
+              <>
+                <Button kind="text" onClick={() => setStatement(r)}>
+                  <FileText /> Statement
+                </Button>
+                {allowed && (
+                  <Button kind="small" onClick={() => setEdit(r)}>
+                    <Pencil /> Edit
+                  </Button>
+                )}
+              </>
+            )}
+            empty={
+              search
+                ? {
+                    title: `No matching ${plural[entity]}`,
+                    text: "Try another name or phone number.",
+                    icon: Search,
+                    children: (
+                      <Button kind="text" onClick={() => setSearch("")}>
+                        Clear search
+                      </Button>
+                    ),
+                  }
+                : {
+                    title: allowed
+                      ? `Add your first ${entity}`
+                      : `No ${plural[entity]} yet`,
+                    text: allowed
+                      ? `Create ${plural[entity]} to organize your business.`
+                      : "",
+                    ...(!supplier && { icon: Users, children: addButton }),
+                  }
+            }
+          />
+        </div>
       </div>
       {edit && (
         <MasterEditor
@@ -2145,14 +2359,14 @@ function Statement({ kind, party, onClose }: any) {
   ];
   events.push(
     ...invoices.map((i: Row) => ({
-      createdAt: i.createdAt,
+      createdAt: isCustomer ? i.createdAt : i.receivedAt ?? i.createdAt,
       reference: i.number,
       debit: i.total,
       credit: 0,
     })),
     ...party.loans.map((entry: Row) => ({
       createdAt: entry.createdAt,
-      reference: [entry.reference, entry.note].filter(Boolean).join(" · "),
+      reference: [loanLabel(isCustomer, entry.amount), entry.reference, entry.note].filter(Boolean).join(" · "),
       debit: Math.max(0, entry.amount),
       credit: Math.max(0, -entry.amount),
     })),
@@ -2191,7 +2405,10 @@ function Statement({ kind, party, onClose }: any) {
     <Modal wide title={`${party.name} · statement`} onClose={onClose}>
       <div className="summary-strip">
         <span>
-          Outstanding balance<strong>{fmt(balance)}</strong>
+          {isCustomer ? "To collect" : "To pay"}<strong>{fmt(balance)}</strong>
+        </span>
+        <span>
+          Cash loan<strong>{fmt(party.loanBalance)}</strong>
         </span>
         <span>
           Phone<strong>{party.phone || "—"}</strong>
@@ -2908,20 +3125,15 @@ function Lines({ items, setItems, pricing = false }: any) {
     </div>
   );
 }
-function sellingPrice(
-  data: Row,
-  variant: Row,
-  customerId: number,
-  mode: string,
-) {
+function sellingPrice(data: Row, variant: Row, customerId: number) {
   return (
     data.prices.find(
       (p: Row) => p.customerId === customerId && p.variantId === variant.id,
-    )?.price ?? (mode === "Wholesale" ? variant.wholesale : variant.retail)
+    )?.price ?? variant.retail
   );
 }
 
-function SettleBalance({ party, customer, onClose }: any) {
+function SettleBalance({ party, customer, filter, onClose }: any) {
   const { data: d, fmt, busy, run } = useApp();
   const partyKey = customer ? "customerId" : "supplierId";
   const invoiceKey = customer ? "saleId" : "purchaseId";
@@ -2941,6 +3153,7 @@ function SettleBalance({ party, customer, onClose }: any) {
     opening > 0
       ? [...bills, { id: 0, number: "Opening balance", outstanding: opening }]
       : bills;
+  const mixed = balances.length > 0 && party.loanBalance > 0;
   if (party.loanBalance > 0)
     balances.push({
       loan: true,
@@ -2948,7 +3161,11 @@ function SettleBalance({ party, customer, onClose }: any) {
       outstanding: party.loanBalance,
     });
   const [balanceId, setBalanceId] = useState(() =>
-    String(balances[0]?.id ?? "loan"),
+    filter === "loans"
+      ? "loan"
+      : mixed && filter !== "bills"
+        ? ""
+        : String(balances[0]?.id ?? "loan"),
   );
   const [payment, setPayment] = useState<Row>({
     amount: "",
@@ -2956,7 +3173,7 @@ function SettleBalance({ party, customer, onClose }: any) {
     accountId: d.accounts[0]?.id,
   });
   const selected = balances.find((b) => String(b.id ?? "loan") === balanceId);
-  if (!selected)
+  if (!balances.length || (balanceId && !selected))
     return (
       <Modal title="Balance updated" onClose={onClose}>
         <p>This balance is no longer outstanding.</p>
@@ -2971,6 +3188,7 @@ function SettleBalance({ party, customer, onClose }: any) {
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (!selected) return;
           try {
             await run(
               selected.loan ? "loan" : "payment",
@@ -2981,7 +3199,11 @@ function SettleBalance({ party, customer, onClose }: any) {
                 invoiceId: selected.id || undefined,
                 ...payment,
               },
-              "Payment recorded",
+              selected.loan
+                ? customer
+                  ? "Customer repayment received"
+                  : "Supplier loan repaid"
+                : "Payment recorded",
             );
             onClose();
           } catch {}
@@ -2989,12 +3211,18 @@ function SettleBalance({ party, customer, onClose }: any) {
       >
         <Field label="Apply to">
           <select
+            required
             value={balanceId}
             onChange={(e) => {
               setBalanceId(e.target.value);
               setPayment({ ...payment, amount: "" });
             }}
           >
+            {mixed && (
+              <option value="" disabled>
+                Choose a bill or cash loan
+              </option>
+            )}
             {balances.map((b) => (
               <option value={b.id ?? "loan"} key={b.id ?? "loan"}>
                 {b.number} · {fmt(b.outstanding)}
@@ -3009,16 +3237,36 @@ function SettleBalance({ party, customer, onClose }: any) {
             required
             min="0.01"
             step="0.01"
-            max={selected.outstanding / 100}
+            max={selected ? selected.outstanding / 100 : undefined}
+            disabled={!selected}
             value={payment.amount}
             onChange={(e) => setPayment({ ...payment, amount: e.target.value })}
           />
         </Field>
+        {selected?.loan && (
+          <div className="loan-impact" role="status">
+            <span>
+              {customer ? "Money in from customer" : "Money out to supplier"}
+            </span>
+            <span>
+              Loan remaining{" "}
+              <b>
+                {fmt(
+                  Math.max(
+                    0,
+                    selected.outstanding -
+                      Math.round(Number(payment.amount) * 100),
+                  ),
+                )}
+              </b>
+            </span>
+          </div>
+        )}
         <div className="form-actions">
           <Button type="button" onClick={onClose}>
             Cancel
           </Button>
-          <Button kind="primary" disabled={busy}>
+          <Button kind="primary" disabled={busy || !selected}>
             Record payment
           </Button>
         </div>
@@ -3034,7 +3282,7 @@ function LoanForm({
   customer: boolean;
   onClose: () => void;
 }) {
-  const { data: d, run, busy } = useApp();
+  const { data: d, run, busy, fmt } = useApp();
   const [partyId, setParty] = useState("");
   const [payment, setPayment] = useState<Row>({
     amount: "",
@@ -3042,6 +3290,9 @@ function LoanForm({
     accountId: d.accounts[0]?.id,
   });
   const [note, setNote] = useState("");
+  const party = (customer ? d.customers : d.suppliers).find(
+    (p: Row) => p.id === Number(partyId),
+  );
   const label = customer ? "Lend to customer" : "Borrow from supplier";
   return (
     <Modal title={label} onClose={onClose}>
@@ -3058,7 +3309,9 @@ function LoanForm({
                 repayment: false,
                 note,
               },
-              "Cash loan recorded",
+              customer
+                ? "Money lent to customer"
+                : "Money borrowed from supplier",
             );
             onClose();
           } catch {}
@@ -3098,6 +3351,21 @@ function LoanForm({
         <Field label="Note">
           <input value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
+        <div className="loan-impact" role="status">
+          <span>
+            {customer ? "Money out to customer" : "Money in from supplier"}
+          </span>
+          {party && (
+            <span>
+              Loan after entry{" "}
+              <b>
+                {fmt(
+                  party.loanBalance + Math.round(Number(payment.amount) * 100),
+                )}
+              </b>
+            </span>
+          )}
+        </div>
         <div className="form-actions">
           <Button type="button" onClick={onClose}>
             Cancel
@@ -3110,7 +3378,6 @@ function LoanForm({
     </Modal>
   );
 }
-
 function UdhaarAndLoans() {
   const { data: d, can, fmt, setPage } = useApp();
   const [customer, setCustomer] = useState(true);
@@ -3311,6 +3578,7 @@ function UdhaarAndLoans() {
       )}
       {detail && (
         <SettleBalance
+          filter={filter}
           party={detail}
           customer={customer}
           onClose={() => setDetailId(null)}
@@ -3326,6 +3594,93 @@ function UdhaarAndLoans() {
     </div>
   );
 }
+function remainingQty(item: Row) {
+  return item.quantity - sum(item.returnItems, "quantity");
+}
+function ReturnStatus({ item }: { item: Row }) {
+  const returned = sum(item.returnItems, "quantity");
+  if (!returned) return <>—</>;
+  const complete = returned === item.quantity;
+  return (
+    <span className={"payment-state " + (complete ? "Returned" : "Partial")}>
+      {complete ? "Returned" : "Partial return"} · {qty(returned)} of{" "}
+      {qty(item.quantity)}
+    </span>
+  );
+}
+function canReturn(sale: Row) {
+  return sale.items.some((i: Row) => remainingQty(i) > 0);
+}
+function ReturnLookup({ onClose, onSelect }: any) {
+  const { data: d, fmt } = useApp();
+  const [term, setTerm] = useState("");
+  const matches = d.sales.filter(
+    (s: Row) =>
+      canReturn(s) &&
+      [
+        s.number,
+        s.customer?.name || "Walk-in",
+        ...s.items.map((i: Row) => i.description),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(term.trim().toLowerCase()),
+  );
+  return (
+    <Modal wide title="Sales return" onClose={onClose}>
+      <SearchBox
+        value={term}
+        autoFocus
+        onChange={setTerm}
+        placeholder="Find invoice, customer or product…"
+      />
+      <Table
+        rows={matches}
+        columns={[
+          {
+            key: "number",
+            label: "Invoice",
+            render: (s: Row) => (
+              <>
+                <b>{s.number}</b>
+                <small>{new Date(s.createdAt).toLocaleString()}</small>
+              </>
+            ),
+          },
+          {
+            key: "customer",
+            label: "Customer",
+            render: (s: Row) => s.customer?.name || "Walk-in",
+          },
+          {
+            key: "items",
+            label: "Available to return",
+            render: (s: Row) =>
+              s.items
+                .filter(remainingQty)
+                .map((i: Row) => i.description + " × " + qty(remainingQty(i)))
+                .join(", "),
+          },
+          {
+            key: "total",
+            label: "Net bill",
+            render: (s: Row) => fmt(s.total - sum(s.returns, "total")),
+          },
+        ]}
+        actions={(s: Row) => (
+          <Button kind="small" onClick={() => onSelect(s)}>
+            Return items
+          </Button>
+        )}
+        empty={{
+          title: "No eligible sales",
+          text: "Check the invoice number or product name.",
+          icon: Receipt,
+        }}
+      />
+    </Modal>
+  );
+}
 function POS() {
   const {
     data: d,
@@ -3337,13 +3692,14 @@ function POS() {
     globalSearch: search,
     setGlobalSearch: setSearch,
   } = useApp();
+  const [returnOpen, setReturnOpen] = useState(false);
+  const [returnSale, setReturnSale] = useState<Row | null>(null);
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [paying, setPaying] = useState(false),
     [percent, setPercent] = useState(true),
     [category, setCategory] = useState(""),
     [items, setItems] = useState<Row[]>([]),
     [customerId, setCustomer] = useState(""),
-    [mode, setMode] = useState("Retail"),
     [discount, setDiscount] = useState("0"),
     [payment, setPayment] = useState<Row>({
       amount: 0,
@@ -3352,7 +3708,7 @@ function POS() {
     }),
     [invoice, setInvoice] = useState<number | null>(null);
   const getPrice = (v: Row | undefined) =>
-    v ? sellingPrice(d, v, +customerId, mode) : 0;
+    v ? sellingPrice(d, v, +customerId) : 0;
   const unavailable = items.some(
     (item) =>
       !d.variants.some(
@@ -3395,7 +3751,6 @@ function POS() {
     setDiscount("0");
     setPayment({ amount: 0, method: "Cash", accountId: d.accounts[0]?.id });
     setCustomer("");
-    setMode("Retail");
   }
   const add = (v: Row) => {
     const exists = items.find((i) => i.variantId === v.id);
@@ -3432,7 +3787,7 @@ function POS() {
         "sale",
         {
           customerId: customerId ? +customerId : undefined,
-          mode,
+          mode: "Retail",
           expectedSubtotal: subtotal,
           discount: discountCents / 100,
           payment,
@@ -3465,7 +3820,7 @@ function POS() {
       document.querySelector('[role="alertdialog"],.overlay .error')
     )
       return;
-    if (addingCustomer) return;
+    if (addingCustomer || returnOpen || returnSale) return;
     if (paying) await checkout();
     else beginPayment();
   };
@@ -3495,6 +3850,23 @@ function POS() {
   );
   return (
     <div className="pos-layout">
+      {returnOpen && (
+        <ReturnLookup
+          onClose={() => setReturnOpen(false)}
+          onSelect={(s: Row) => {
+            setReturnOpen(false);
+            setReturnSale(s);
+          }}
+        />
+      )}
+      {returnSale && (
+        <ReturnForm
+          invoice={returnSale}
+          kind="sale"
+          onClose={() => setReturnSale(null)}
+          onRecorded={() => setInvoice(returnSale.id)}
+        />
+      )}
       <section className="pos-products">
         <div className="pos-search">
           <SearchBox
@@ -3508,6 +3880,12 @@ function POS() {
               if (search.trim() && rows.length === 1) add(rows[0]);
             }}
           />
+          {can("returns") && (
+            <Button className="pos-return" onClick={() => setReturnOpen(true)}>
+              <ArrowLeftRight size={17} />
+              Return
+            </Button>
+          )}
           <details
             className="pos-filter"
             onBlur={(e) => {
@@ -3637,10 +4015,6 @@ function POS() {
               value={customerId}
               onChange={(e) => {
                 setCustomer(e.target.value);
-                const c = d.customers.find(
-                  (c: Row) => c.id === +e.target.value,
-                );
-                setMode(c?.type === "Wholesale" ? "Wholesale" : "Retail");
               }}
             >
               <option value="">Walk-in customer</option>
@@ -3652,18 +4026,6 @@ function POS() {
               ))}
             </select>
           </Field>
-          <div className="segmented">
-            {["Retail", "Wholesale"].map((p) => (
-              <button
-                className={p === mode ? "selected" : ""}
-                key={p}
-                onClick={() => setMode(p)}
-              >
-                {p === "Retail" ? <Tag size={16} /> : <Users size={16} />} {p}{" "}
-                Pricing
-              </button>
-            ))}
-          </div>
         </div>
         <div className="cart-lines">
           {items.map((item, index) => {
@@ -3826,8 +4188,7 @@ function POS() {
             <p>
               <span>
                 {d.customers.find((c: Row) => c.id === +customerId)?.name ||
-                  "Walk-in customer"}{" "}
-                · {mode}
+                  "Walk-in customer"}
               </span>
               <b>{fmt(subtotal)}</b>
             </p>
@@ -3919,9 +4280,8 @@ function POS() {
           entity="customer"
           record={{}}
           onClose={() => setAddingCustomer(false)}
-          onSaved={(id: number, entry: Row) => {
+          onSaved={(id: number) => {
             setCustomer(String(id));
-            setMode(entry.type === "Wholesale" ? "Wholesale" : "Retail");
             setAddingCustomer(false);
           }}
         />
@@ -4015,13 +4375,30 @@ function Invoice({ id, onClose }: any) {
   );
 }
 function SalesHistory({
+  onReturn,
   onView,
   onPrint,
 }: {
+  onReturn: (sale: Row) => void;
   onView: (sale: Row) => void;
   onPrint: (id: number) => void;
 }) {
-  const { data: d, fmt, setPage } = useApp();
+  const { data: d, fmt, setPage, can, run, busy } = useApp();
+  const admin = d.user.role === "Admin";
+  const [pending, setPending] = useState<Row | null>(null);
+  const [deleted, setDeleted] = useState(false);
+  async function changeHistory(sale: Row, remove: boolean) {
+    try {
+      await run(
+        remove ? "deleteSale" : "restoreSale",
+        { id: sale.id, number: sale.number },
+        remove ? "Sale removed from history" : "Sale restored",
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [period, setPeriod] = useState("all");
@@ -4032,7 +4409,7 @@ function SalesHistory({
   );
   const net = (sale: Row) => sale.total - sum(sale.returns, "total");
   const paymentStatus = (sale: Row) => {
-    if (sale.returns.length && net(sale) === 0) return "Returned";
+    if (sale.returns.length && !canReturn(sale)) return "Returned";
     if (sale.outstanding <= 0) return "Paid";
     return sale.outstanding < net(sale) ? "Partial" : "Unpaid";
   };
@@ -4045,14 +4422,16 @@ function SalesHistory({
   const invalid = Boolean(lower && upper && lower > upper);
   const text = query.trim().toLowerCase();
   const rows: Row[] = d.sales.filter((sale: Row) => {
+    if (Boolean(sale.deletedAt) !== (admin && deleted)) return false;
     const day = date(sale.createdAt);
     if ((lower && day < lower) || (upper && day > upper)) return false;
-    if (
-      status === "Returned"
-        ? !sale.returns.length
-        : status && paymentStatus(sale) !== status
-    )
-      return false;
+    if (status === "Returned") {
+      if (!sale.returns.length) return false;
+    } else if (status === "FullReturn") {
+      if (paymentStatus(sale) !== "Returned") return false;
+    } else if (status === "PartialReturn") {
+      if (!sale.returns.length || !canReturn(sale)) return false;
+    } else if (status && paymentStatus(sale) !== status) return false;
     return (
       !text ||
       [
@@ -4086,15 +4465,27 @@ function SalesHistory({
     <div className="sales-history">
       <header className="history-banner">
         <h1>Sales History</h1>
-        <Button kind="primary" onClick={() => setPage("Point of Sale")}>
-          <Plus size={18} /> New Sale
-        </Button>
+        <div className="history-controls">
+          {admin && (
+            <Button
+              onClick={() => {
+                reset();
+                setDeleted(!deleted);
+              }}
+            >
+              {deleted ? "Back to sales" : "Deleted sales"}
+            </Button>
+          )}
+          <Button kind="primary" onClick={() => setPage("Point of Sale")}>
+            <Plus size={18} /> New Sale
+          </Button>
+        </div>
       </header>
       <StoreMetrics cards={cards} />
       <section className="history-list card">
         <div className="history-tools">
           <h2>
-            <Receipt /> Sales invoices
+            <Receipt /> {deleted ? "Deleted sales" : "Sales invoices"}
           </h2>
           <div className="history-controls">
             <SearchBox
@@ -4113,6 +4504,8 @@ function SalesHistory({
               <option>Partial</option>
               <option>Unpaid</option>
               <option value="Returned">With returns</option>
+              <option value="FullReturn">Fully returned</option>
+              <option value="PartialReturn">Partially returned</option>
             </select>
             <label className="period-control">
               <CalendarDays size={17} />
@@ -4159,7 +4552,7 @@ function SalesHistory({
         )}
         <Table
           rows={rows}
-          key={JSON.stringify([query, status, period, from, to])}
+          key={JSON.stringify([query, status, period, from, to, deleted])}
           onRow={onView}
           columns={[
             {
@@ -4222,8 +4615,8 @@ function SalesHistory({
                   <span className={"payment-state " + paymentStatus(r)}>
                     {paymentStatus(r)}
                   </span>
-                  {r.returns.length > 0 && net(r) > 0 && (
-                    <small>Partial return</small>
+                  {r.returns.length > 0 && canReturn(r) && (
+                    <small className="partial-return">Partial return</small>
                   )}
                 </>
               ),
@@ -4231,6 +4624,11 @@ function SalesHistory({
           ]}
           actions={(sale: Row) => (
             <>
+              {!deleted && can("returns") && canReturn(sale) && (
+                <Button kind="small" onClick={() => onReturn(sale)}>
+                  Return
+                </Button>
+              )}
               <Button kind="small" onClick={() => onView(sale)}>
                 View
               </Button>
@@ -4242,6 +4640,20 @@ function SalesHistory({
               >
                 <Printer size={17} />
               </button>
+              {admin &&
+                (deleted ? (
+                  <Button
+                    kind="small"
+                    disabled={busy}
+                    onClick={() => changeHistory(sale, false)}
+                  >
+                    Restore
+                  </Button>
+                ) : (
+                  <Button kind="small danger" onClick={() => setPending(sale)}>
+                    Delete
+                  </Button>
+                ))}
             </>
           )}
           empty={{
@@ -4250,15 +4662,54 @@ function SalesHistory({
               ? "Check the date range"
               : filtered
                 ? "No matching invoices"
-                : "No sales yet",
+                : deleted
+                  ? "No deleted sales"
+                  : "No sales yet",
             text: invalid
               ? "The start date must be on or before the end date."
               : filtered
                 ? "Try another search or reset your filters."
-                : "Completed sales will appear here.",
+                : deleted
+                  ? "Deleted invoices can be restored here."
+                  : "Completed sales will appear here.",
           }}
         />
       </section>
+      {admin && pending && (
+        <Modal
+          title="Delete sale from history?"
+          onClose={() => setPending(null)}
+        >
+          <div className="summary-strip">
+            <span>
+              Invoice<strong>{pending.number}</strong>
+            </span>
+            <span>
+              Net total<strong>{fmt(net(pending))}</strong>
+            </span>
+            <span>
+              Due<strong>{fmt(pending.outstanding)}</strong>
+            </span>
+          </div>
+          <p>
+            This hides the invoice from Sales History and recent sales. Stock,
+            payments, Udhaar and financial reports stay unchanged. You can
+            restore it from Deleted sales.
+          </p>
+          <div className="form-actions">
+            <Button onClick={() => setPending(null)}>Cancel</Button>
+            <Button
+              kind="primary"
+              disabled={busy}
+              onClick={async () => {
+                if (await changeHistory(pending, true)) setPending(null);
+              }}
+            >
+              Delete sale
+            </Button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }
@@ -4302,7 +4753,11 @@ function Transactions({ kind }: any) {
   return (
     <>
       {isSale ? (
-        <SalesHistory onView={setDetail} onPrint={setInvoice} />
+        <SalesHistory
+          onReturn={setRet}
+          onView={setDetail}
+          onPrint={setInvoice}
+        />
       ) : (
         <div className="operations purchases-view">
           <header className="ops-title">
@@ -4366,10 +4821,10 @@ function Transactions({ kind }: any) {
                 value={search}
                 onChange={setSearch}
                 aria-label="Search purchases"
-                placeholder="Invoice, supplier or product…"
+                placeholder="Search supplier, product or invoice…"
               />
               <label>
-                From{" "}
+                From:
                 <input
                   aria-label="From date"
                   type="date"
@@ -4378,7 +4833,7 @@ function Transactions({ kind }: any) {
                 />
               </label>
               <label>
-                To{" "}
+                To:
                 <input
                   aria-label="To date"
                   type="date"
@@ -4407,7 +4862,7 @@ function Transactions({ kind }: any) {
               columns={[
                 {
                   key: "supplier",
-                  label: "Supplier / invoice",
+                  label: "Supplier",
                   render: (r: Row) => (
                     <div className="cell-with-icon">
                       <span className="product-icon">
@@ -4546,7 +5001,12 @@ function Transactions({ kind }: any) {
               {
                 key: "returned",
                 label: "RETURNED",
-                render: (r: Row) => qty(sum(r.returnItems, "quantity")),
+                render: (r: Row) =>
+                  isSale ? (
+                    <ReturnStatus item={r} />
+                  ) : (
+                    qty(sum(r.returnItems, "quantity"))
+                  ),
               },
             ]}
           />
@@ -4597,27 +5057,29 @@ function Transactions({ kind }: any) {
             }}
           />
           <div className="form-actions">
-            {can("returns") && detail.status !== "ORDERED" && (
-              <>
-                <Button
-                  onClick={() => {
-                    setRet({ ...detail, exchange: true });
-                    setDetail(null);
-                  }}
-                  disabled={!isSale}
-                >
-                  Exchange
-                </Button>
-                <Button
-                  onClick={() => {
-                    setRet(detail);
-                    setDetail(null);
-                  }}
-                >
-                  Return items
-                </Button>
-              </>
-            )}
+            {can("returns") &&
+              detail.status !== "ORDERED" &&
+              canReturn(detail) && (
+                <>
+                  <Button
+                    onClick={() => {
+                      setRet({ ...detail, exchange: true });
+                      setDetail(null);
+                    }}
+                    disabled={!isSale}
+                  >
+                    Exchange
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      setRet(detail);
+                      setDetail(null);
+                    }}
+                  >
+                    Return items
+                  </Button>
+                </>
+              )}
             {isSale && (
               <Button
                 kind="primary"
@@ -4635,9 +5097,234 @@ function Transactions({ kind }: any) {
       )}
       {invoice && <Invoice id={invoice} onClose={() => setInvoice(null)} />}
       {ret && (
-        <ReturnForm invoice={ret} kind={kind} onClose={() => setRet(null)} />
+        <ReturnForm
+          invoice={ret}
+          onRecorded={() => {
+            if (isSale && !ret.exchange) setInvoice(ret.id);
+          }}
+          kind={kind}
+          onClose={() => setRet(null)}
+        />
       )}
     </>
+  );
+}
+function PurchaseProductForm({ supplier, onSaved, onClose }: any) {
+  const { data: d, run, busy, fmt } = useApp();
+  const [categoryId, setCategory] = useState("");
+  const category = d.categories.find((c: Row) => c.id === +categoryId);
+  const sizes = categorySizes(category?.name);
+  const [pack, setPack] = useState("");
+  const [capacity, setCapacity] = useState("");
+  const [unit, setUnit] = useState("");
+  const [quantity, setQuantity] = useState("1");
+  const [cost, setCost] = useState("");
+  const [retail, setRetail] = useState("");
+  function unitFor(symbol: string) {
+    return String(
+      d.units.find((u: Row) => u.symbol === symbol)?.id ?? d.units[0]?.id ?? "",
+    );
+  }
+  const lineTotal = Math.round(
+    (Math.round(+cost * 100) * Math.round(+quantity * 1000)) / 1000,
+  );
+  return (
+    <Modal
+      wide
+      title="New product"
+      description={"Supplier · " + supplier.name}
+      onClose={onClose}
+    >
+      <form
+        className="purchase-product-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy) return;
+          const fields = Object.fromEntries(new FormData(e.currentTarget));
+          const values = {
+            ...fields,
+            categoryId,
+            packageSize: pack.trim(),
+            unitId: unit,
+            capacity,
+            quantity,
+            cost,
+            retail,
+            wholesale: fields.wholesale || retail,
+          };
+          try {
+            const result = await run(
+              "saveMaster",
+              { entity: "purchaseProduct", values },
+              "Product added to purchase",
+            );
+            onSaved(result.id, values);
+          } catch {}
+        }}
+      >
+        <div className="purchase-fields">
+          <Field label="Category">
+            <select
+              required
+              data-first-field
+              value={categoryId}
+              onChange={(e) => {
+                const id = e.target.value;
+                const name = d.categories.find((c: Row) => c.id === +id)?.name;
+                const preset = categorySizes(name).length > 0;
+                setCategory(id);
+                setPack("");
+                setUnit(unitFor(preset ? "L" : "pc"));
+                setCapacity(preset ? "" : "1");
+              }}
+            >
+              <option value="" disabled>
+                Select category
+              </option>
+              {d.categories.map((c: Row) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Product name">
+            <input
+              required
+              name="name"
+              placeholder="Enter product name"
+              maxLength={250}
+            />
+          </Field>
+          <Field label="Brand name">
+            <input
+              name="brandName"
+              defaultValue={supplier.brand?.name || ""}
+              placeholder="Enter brand name"
+              maxLength={250}
+            />
+          </Field>
+          <Field label="Pack size">
+            {sizes.length ? (
+              <select
+                required
+                value={pack}
+                onChange={(e) => {
+                  setPack(e.target.value);
+                  setCapacity("");
+                  setUnit(unitFor(e.target.value === "Pound" ? "kg" : "L"));
+                }}
+              >
+                <option value="" disabled>
+                  Select size
+                </option>
+                {sizes.map((size) => (
+                  <option key={size}>{size}</option>
+                ))}
+              </select>
+            ) : (
+              <input
+                disabled={!categoryId}
+                required
+                maxLength={250}
+                placeholder={
+                  categoryId ? "e.g. 2 inch brush" : "Select category first"
+                }
+                value={pack}
+                onChange={(e) => setPack(e.target.value)}
+              />
+            )}
+          </Field>
+          <Field label="Unit">
+            <select
+              disabled={!categoryId}
+              required
+              value={unit}
+              onChange={(e) => {
+                setUnit(e.target.value);
+                setCapacity("");
+              }}
+            >
+              <option value="" disabled>
+                Select unit
+              </option>
+              {d.units.map((u: Row) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({u.symbol})
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Capacity per pack">
+            <input
+              disabled={!categoryId}
+              required
+              type="number"
+              min=".001"
+              step=".001"
+              placeholder="Amount in selected unit"
+              value={capacity}
+              onChange={(e) => setCapacity(e.target.value)}
+            />
+          </Field>
+        </div>
+        <div className="purchase-prices">
+          <Field label="Quantity">
+            <input
+              required
+              type="number"
+              min=".001"
+              step=".001"
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+            />
+          </Field>
+          <Field label="Purchase price">
+            <input
+              required
+              type="number"
+              min="0"
+              step=".01"
+              placeholder="Per pack"
+              value={cost}
+              onChange={(e) => setCost(e.target.value)}
+            />
+          </Field>
+          <Field label="Selling price">
+            <input
+              required
+              type="number"
+              min="0"
+              step=".01"
+              placeholder="Per pack"
+              value={retail}
+              onChange={(e) => setRetail(e.target.value)}
+            />
+          </Field>
+          <Field label="Wholesale price">
+            <input
+              name="wholesale"
+              type="number"
+              min="0"
+              step=".01"
+              placeholder={retail || "Same as selling"}
+            />
+          </Field>
+        </div>
+        <div className="total-banner">
+          Purchase subtotal<strong aria-live="polite">{fmt(lineTotal)}</strong>
+        </div>
+        <div className="form-actions">
+          <Button type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button kind="primary" type="submit" disabled={busy}>
+            <Plus size={17} />
+            Add to purchase
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 function PurchaseForm({ onClose }: any) {
@@ -4664,12 +5351,12 @@ function PurchaseForm({ onClose }: any) {
   const supplier = d.suppliers.find((s: Row) => s.id === +values.supplierId);
   function saved(id: number, entry: Row) {
     if (editor?.entity === "supplier") setValues({ ...values, supplierId: id });
-    if (editor?.entity === "product") {
-      setEditor({ entity: "variant", record: { productId: id } });
-      return;
-    }
-    if (editor?.entity === "variant") {
-      const line = { variantId: id, price: +entry.cost, quantity: 1 };
+    if (editor?.entity === "variant" || editor?.entity === "purchaseProduct") {
+      const line = {
+        variantId: id,
+        price: +entry.cost,
+        quantity: Number(entry.quantity ?? 1),
+      };
       const index = items.findIndex((i) => !i.variantId);
       setItems(
         index < 0
@@ -4746,8 +5433,7 @@ function PurchaseForm({ onClose }: any) {
                 disabled={!supplier}
                 onClick={() =>
                   setEditor({
-                    entity: "product",
-                    record: { brandName: supplier.brand?.name || "" },
+                    entity: "purchaseProduct",
                   })
                 }
               >
@@ -4823,20 +5509,28 @@ function PurchaseForm({ onClose }: any) {
           </div>
         </form>
       </Modal>
-      {editor && (
-        <MasterEditor
-          key={editor.entity}
-          {...editor}
-          purchasing
+      {editor?.entity === "purchaseProduct" ? (
+        <PurchaseProductForm
+          supplier={supplier}
           onSaved={saved}
           onClose={() => setEditor(null)}
         />
+      ) : (
+        editor && (
+          <MasterEditor
+            key={editor.entity}
+            {...editor}
+            purchasing
+            onSaved={saved}
+            onClose={() => setEditor(null)}
+          />
+        )
       )}
     </>
   );
 }
-function ReturnForm({ invoice, kind, onClose }: any) {
-  const { data: d, run, busy } = useApp();
+function ReturnForm({ invoice, kind, onClose, onRecorded }: any) {
+  const { data: d, run, busy, fmt } = useApp();
   const [items, setItems] = useState<Row[]>(
       invoice.items.map((i: Row) => ({
         itemId: i.id,
@@ -4854,6 +5548,21 @@ function ReturnForm({ invoice, kind, onClose }: any) {
       method: "Cash",
       accountId: d.accounts[0]?.id,
     });
+  const quantities = new Map<number, number>(
+    items.map((i) => [i.itemId, Math.round((Number(i.quantity) || 0) * 1000)]),
+  );
+  const valid = invoice.items.every(
+    (i: Row) =>
+      quantities.get(i.id)! >= 0 && quantities.get(i.id)! <= remainingQty(i),
+  );
+  const credits =
+    kind === "sale" && valid
+      ? returnValues(invoice, quantities)
+      : new Map<number, number>();
+  const amount = [...credits.values()].reduce((a, b) => a + b, 0);
+  const reduction = Math.min(amount, invoice.outstanding);
+  const refund = amount - reduction;
+  const selected = items.some((i) => +i.quantity > 0);
   return (
     <Modal
       wide
@@ -4871,6 +5580,8 @@ function ReturnForm({ invoice, kind, onClose }: any) {
             const request = {
               type: kind === "sale" ? "SALE" : "PURCHASE",
               invoiceId: invoice.id,
+              expectedReturns: invoice.returns.length,
+              expectedRefund: kind === "sale" ? refund : undefined,
               reason,
               accountId,
               items: items.filter((i) => +i.quantity > 0),
@@ -4892,25 +5603,40 @@ function ReturnForm({ invoice, kind, onClose }: any) {
               invoice.exchange ? "Exchange completed" : "Return recorded",
             );
             onClose();
+            onRecorded?.();
           } catch {}
         }}
       >
-        <div className="info-banner">
-          <ArrowLeftRight size={21} />
-          <p>
-            Enter the quantities being returned. The original prices and
-            discounts determine the return value. Outstanding balances are
-            reduced first; any overpayment is refunded through the selected
-            account.
-          </p>
-        </div>
+        {kind === "sale" && (
+          <div className="return-heading">
+            <b>{invoice.customer?.name || "Walk-in customer"}</b>
+            <span>Due {fmt(invoice.outstanding)}</span>
+            <Button
+              kind="small"
+              type="button"
+              onClick={() =>
+                setItems(
+                  items.map((i, n) => ({
+                    ...i,
+                    quantity: remainingQty(invoice.items[n]) / 1000,
+                  })),
+                )
+              }
+            >
+              Return all remaining
+            </Button>
+          </div>
+        )}
         {invoice.items.map((original: Row, index: number) => (
           <div className="return-line" key={original.id}>
             <span>
               <b>{original.description}</b>
               <small>
                 {qty(original.quantity - sum(original.returnItems, "quantity"))}{" "}
-                remaining to return
+                remaining to return{" "}
+                {credits.has(original.id) && (
+                  <strong> · {fmt(credits.get(original.id)!)}</strong>
+                )}
               </small>
             </span>
             <Field label="Return quantity">
@@ -4922,6 +5648,7 @@ function ReturnForm({ invoice, kind, onClose }: any) {
                   1000
                 }
                 step=".001"
+                disabled={!remainingQty(original)}
                 value={items[index].quantity}
                 onChange={(e) =>
                   setItems(
@@ -4936,6 +5663,7 @@ function ReturnForm({ invoice, kind, onClose }: any) {
               <label className="check-label">
                 <input
                   type="checkbox"
+                  disabled={!remainingQty(original)}
                   checked={items[index].damaged}
                   onChange={(e) =>
                     setItems(
@@ -4950,6 +5678,28 @@ function ReturnForm({ invoice, kind, onClose }: any) {
             )}
           </div>
         ))}
+        {kind === "sale" && (
+          <>
+            <div className="summary-strip return-summary" aria-live="polite">
+              <span>
+                Return value<strong>{fmt(amount)}</strong>
+              </span>
+              <span>
+                Udhaar reduction<strong>{fmt(reduction)}</strong>
+              </span>
+              <span>
+                Refund to customer<strong>{fmt(refund)}</strong>
+              </span>
+              <span>
+                Remaining due
+                <strong>{fmt(invoice.outstanding - reduction)}</strong>
+              </span>
+            </div>
+            <p className="muted">
+              Returned items go back into stock unless marked damaged.
+            </p>
+          </>
+        )}
         <div className="form-grid">
           <Field label="Return reason">
             <input
@@ -4958,18 +5708,20 @@ function ReturnForm({ invoice, kind, onClose }: any) {
               onChange={(e) => setReason(e.target.value)}
             />
           </Field>
-          <Field label="Refund account">
-            <select
-              value={accountId}
-              onChange={(e) => setAccount(+e.target.value)}
-            >
-              {d.accounts.map((a: Row) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {(kind !== "sale" || refund > 0) && (
+            <Field label="Refund account">
+              <select
+                value={accountId}
+                onChange={(e) => setAccount(+e.target.value)}
+              >
+                {d.accounts.map((a: Row) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
         </div>
         {invoice.exchange && (
           <>
@@ -4998,7 +5750,11 @@ function ReturnForm({ invoice, kind, onClose }: any) {
           <Button type="button" onClick={onClose}>
             Cancel
           </Button>
-          <Button kind="primary" disabled={busy} type="submit">
+          <Button
+            kind="primary"
+            disabled={busy || !valid || !selected}
+            type="submit"
+          >
             {invoice.exchange ? "Complete exchange" : "Record return"}
           </Button>
         </div>
@@ -5021,6 +5777,7 @@ function InventoryList({ start, ledger }: StockActions) {
   const { data: d, fmt, can } = useApp();
   const [search, setSearch] = useState(""),
     [category, setCategory] = useState(""),
+    [brand, setBrand] = useState(""),
     [level, setLevel] = useState("");
   const stock = (v: Row) => v.stock?.quantity ?? 0;
   const value = (v: Row) => Math.round((v.cost * stock(v)) / 1000);
@@ -5030,9 +5787,11 @@ function InventoryList({ start, ledger }: StockActions) {
       : stock(v) <= v.minimum
         ? "Low stock"
         : "In stock";
+  const categories = new Map<number, Row>(d.categories.map((c: Row) => [c.id, c]));
   const base: Row[] = d.variants.filter(
     (v: Row) =>
-      matchesProduct(v.product, search, v.packageSize) &&
+      matchesProduct(v.product, search, [v.packageSize, categories.get(v.product.categoryId)?.name].join(" ")) &&
+      (!brand || +brand === v.product.brandId) &&
       (!category || +category === v.product.categoryId),
   );
   const levels = ["In stock", "Low stock", "Out of stock"].map((name) => ({
@@ -5043,36 +5802,31 @@ function InventoryList({ start, ledger }: StockActions) {
   return (
     <div className="operations inventory-view">
       <header className="ops-title">
-        <h1>Inventory</h1>
+        <div>
+          <h1><Package /> Inventory</h1>
+          <p>Manage your stock and monitor inventory levels</p>
+        </div>
         <Button kind="primary" onClick={() => start("ADJUSTMENT")}>
           <Plus size={17} />
           Record stock change
         </Button>
       </header>
       <section className="inventory-summary">
-        <div>
-          <span>
-            <Boxes size={18} />
-            Stock on hand
-          </span>
+        <div className="inventory-total">
+          <Boxes />
+          <span>Stock on Hand</span>
           <strong>{qty(base.reduce((n, v) => n + stock(v), 0))}</strong>
         </div>
         {can("profit") && (
-          <div>
-            <span>
-              <Wallet size={18} />
-              Inventory value
-            </span>
+          <div className="inventory-value">
+            <Banknote />
+            <span>Inventory Value</span>
             <strong>{fmt(base.reduce((n, v) => n + value(v), 0))}</strong>
           </div>
         )}
         <div className="availability">
-          <span>Stock levels · {base.length} packaging variants</span>
-          <div className="level-bar" aria-hidden="true">
-            {levels.map(({ name, count }) => (
-              <i key={name} style={{ flex: count }} />
-            ))}
-          </div>
+          <ChartNoAxesCombined />
+          <span>Stock Levels · {base.length} Packaging {base.length === 1 ? "Variant" : "Variants"}</span>
           <div className="level-buttons">
             {levels.map(({ name, count }) => (
               <button
@@ -5090,43 +5844,38 @@ function InventoryList({ start, ledger }: StockActions) {
         <div className="history-tools">
           <h2>
             <Package />
-            Stock overview
+            Stock Overview
           </h2>
           <div className="history-controls">
             <SearchBox
               aria-label="Search inventory"
               value={search}
               onChange={setSearch}
-              placeholder="Product, brand or package size…"
+              placeholder="Search product, brand or category…"
             />
             <select
               aria-label="Inventory category"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
             >
-              <option value="">All categories</option>
+              <option value="">All Categories</option>
               {d.categories.map((c: Row) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
             </select>
-            <select
-              aria-label="Stock level"
-              value={level}
-              onChange={(e) => setLevel(e.target.value)}
-            >
-              <option value="">All levels</option>
-              {levels.map(({ name }) => (
-                <option key={name}>{name}</option>
-              ))}
+            <select aria-label="Inventory brand" value={brand} onChange={(e) => setBrand(e.target.value)}>
+              <option value="">All Brands</option>
+              {d.brands.map((b: Row) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
-            {(search || category || level) && (
+            {(search || category || brand || level) && (
               <button
                 className="link"
                 onClick={() => {
                   setSearch("");
                   setCategory("");
+                  setBrand("");
                   setLevel("");
                 }}
               >
@@ -5136,7 +5885,7 @@ function InventoryList({ start, ledger }: StockActions) {
           </div>
         </div>
         <Table
-          key={JSON.stringify([category, level, search])}
+          key={JSON.stringify([category, brand, level, search])}
           rows={rows}
           columns={[
             {
@@ -5151,9 +5900,7 @@ function InventoryList({ start, ledger }: StockActions) {
                       alt=""
                     />
                   ) : (
-                    <span className="product-icon">
-                      <PaintBucket size={20} />
-                    </span>
+                    <CategoryPicture category={categories.get(v.product.categoryId) ?? { name: "Paint" }} />
                   )}
                   <div>
                     <b>{v.product.name}</b>
@@ -5171,7 +5918,7 @@ function InventoryList({ start, ledger }: StockActions) {
               label: "On hand",
               className: "mono",
               render: (v: Row) => (
-                <b>
+                <b className="stock-qty">
                   {qty(stock(v))} {v.unit.symbol}
                 </b>
               ),
@@ -5194,7 +5941,12 @@ function InventoryList({ start, ledger }: StockActions) {
               : []),
             {
               key: "level",
-              label: "Status",
+              label: (
+                <select aria-label="Stock level" className="stock-filter" value={level} onChange={(e) => setLevel(e.target.value)}>
+                  <option value="">Status</option>
+                  {levels.map(({ name }) => <option key={name}>{name}</option>)}
+                </select>
+              ),
               render: (v: Row) => (
                 <span
                   className={
@@ -5214,7 +5966,7 @@ function InventoryList({ start, ledger }: StockActions) {
           actions={(v: Row) => (
             <>
               <Button kind="small" onClick={() => ledger(v)}>
-                View ledger
+                <Eye size={16} /> View ledger
               </Button>
               {v.active && v.product.active && (
                 <button
@@ -5657,30 +6409,44 @@ function Reports() {
     generate();
   }, [data.sales]);
   return (
-    <>
+    <div className="reports-page">
+      <h1>Reports</h1>
       <div className="report-layout">
         <div className="card report-menu">
           <div className="card-head">
-            <h3>Business reports</h3>
+            <FileText aria-hidden="true" />
+            <div>
+              <h3>Business reports</h3>
+              <p>Get detailed business insights</p>
+            </div>
           </div>
-          {reportNames.map((name, i) => (
-            <button
-              className={params.name === name ? "active" : ""}
-              key={name}
-              onClick={() => {
-                setParams({ ...params, name });
-                setResult(null);
-              }}
-            >
-              <FileText size={16} />
-              {name}
-              <ChevronRight size={14} />
-            </button>
-          ))}
+          <nav aria-label="Business reports">
+            {reportNames.map((name, i) => (
+              <button
+                className={params.name === name ? "active" : ""}
+                key={name}
+                aria-pressed={params.name === name}
+                onClick={() => {
+                  setParams({ ...params, name });
+                  setResult(null);
+                }}
+              >
+                {i === 0 ? <CalendarDays /> : <FileText />}
+                {name}
+                <ChevronRight size={14} />
+              </button>
+            ))}
+          </nav>
         </div>
         <div>
           <Section
-            title={params.name}
+            className="report-results"
+            title={
+              <>
+                <ChartNoAxesColumn aria-hidden="true" />
+                {params.name}
+              </>
+            }
             subtitle={
               [
                 "Inventory valuation",
@@ -5720,7 +6486,11 @@ function Reports() {
             {result ? (
               <>
                 <div className="report-summary">
-                  <Badge>{result.rows.length} records</Badge>
+                  <Badge>
+                    <Database />
+                    {result.rows.length}{" "}
+                    {result.rows.length === 1 ? "record" : "records"}
+                  </Badge>
                   <span>
                     {result.from} – {result.to}
                   </span>
@@ -5748,7 +6518,7 @@ function Reports() {
                       ).catch(() => {})
                     }
                   >
-                    <Download size={15} />
+                    <FileText size={15} />
                     PDF
                   </Button>
                 </div>
@@ -5775,7 +6545,7 @@ function Reports() {
           </Section>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 function PaperOptions() {
@@ -6010,90 +6780,156 @@ function Preferences() {
     [guide, setGuide] = useState(false);
   const s = d.settings;
   const [formRevision, setFormRevision] = useState(0);
+  const tabs = [
+    {
+      key: "store",
+      label: "Store & preferences",
+      icon: Store,
+      permission: "settings",
+    },
+    {
+      key: "billing",
+      label: "Billing & printing",
+      icon: Printer,
+      permission: "settings",
+    },
+    { key: "users", label: "Users", icon: Users, permission: "users" },
+    {
+      key: "pricing",
+      label: "Customer prices",
+      icon: Tag,
+      permission: "catalog",
+    },
+    {
+      key: "cashiers",
+      label: "Cashiers",
+      icon: UserRound,
+      permission: "users",
+    },
+    {
+      key: "backup",
+      label: "Backup & restore",
+      icon: Database,
+      permission: "backup",
+    },
+    {
+      key: "audit",
+      label: "Audit log",
+      icon: FileText,
+      permission: "settings",
+    },
+    { key: "units", label: "Units", icon: Ruler, permission: "catalog" },
+  ];
   return (
-    <>
-      <div className="page-toolbar">
-        <div className="tabs">
-          {[
-            "store",
-            "billing",
-            "units",
-            "pricing",
-            "cashiers",
-            "backup",
-            "audit",
-          ]
-            .filter((t) =>
-              t === "cashiers"
-                ? can("users")
-                : t === "backup"
-                  ? can("backup")
-                  : ["units", "pricing"].includes(t)
-                    ? can("catalog")
-                    : can("settings"),
-            )
-            .map((t) => (
-              <button
-                key={t}
-                className={tab === t ? "selected" : ""}
-                onClick={() => setTab(t)}
-              >
-                {
-                  (
-                    {
-                      store: "Store & preferences",
-                      billing: "Billing & printing",
-                      units: "Units",
-                      pricing: "Customer prices",
-                      cashiers: "Cashiers",
-                      backup: "Backup & restore",
-                      audit: "Audit log",
-                    } as Row
-                  )[t]
-                }
-              </button>
-            ))}
+    <div className="preferences-page">
+      <header className="preferences-banner">
+        <Settings aria-hidden="true" />
+        <div>
+          <h1>Settings</h1>
+          <p>Manage your store settings and preferences</p>
         </div>
-        <span className="toolbar-spacer" />
         <Button onClick={() => setGuide(true)}>
-          <FileText size={16} />
-          Quick guide
+          <BookOpen /> Quick guide
         </Button>
-      </div>
+      </header>
+      <nav className="preferences-tabs" aria-label="Settings sections">
+        {tabs
+          .filter(({ permission }) => can(permission))
+          .map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              aria-pressed={tab === key}
+              onClick={() => setTab(key)}
+            >
+              <Icon aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+      </nav>
+      {tab === "users" && can("users") && (
+        <Section
+          title="Users"
+          subtitle="Manage cashier accounts in the Cashiers tab."
+        >
+          <Table
+            rows={d.users}
+            columns={[
+              { key: "name", label: "NAME" },
+              { key: "username", label: "USERNAME" },
+              {
+                key: "role",
+                label: "ROLE",
+                render: (user: Row) => user.role?.name,
+              },
+              {
+                key: "active",
+                label: "STATUS",
+                render: (user: Row) => (user.active ? "Active" : "Disabled"),
+              },
+            ]}
+          />
+        </Section>
+      )}
       {tab === "cashiers" && can("users") && <CashierAccounts />}
       {tab === "billing" && <BillingSettings />}
       {tab === "store" && (
         <Section
-          title="Your store, your identity"
+          className="store-preferences"
+          title={
+            <>
+              <Store aria-hidden="true" />
+              Your store, your identity
+            </>
+          }
           subtitle="These details appear on your invoices and receipts."
         >
           <div className="settings-form">
             <DynamicForm
               key={formRevision}
               definitions={[
-                { key: "shopName", label: "Shop name", required: true },
+                {
+                  key: "shopName",
+                  icon: Store,
+                  label: "Shop name",
+                  required: true,
+                },
                 {
                   key: "currency",
+                  icon: CircleDollarSign,
                   label: "Currency code",
                   required: true,
                   hint: "ISO code, for example PKR, USD, AED.",
                 },
-                { key: "phone", label: "Contact number" },
-                { key: "address", label: "Address", type: "textarea" },
+                { key: "phone", icon: Phone, label: "Contact number" },
+                {
+                  key: "address",
+                  icon: MapPin,
+                  label: "Address",
+                  type: "textarea",
+                },
                 {
                   key: "receiptFooter",
+                  icon: FileText,
                   label: "Receipt footer",
                   type: "textarea",
                 },
-                { key: "logo", label: "Shop logo", type: "image" },
+                {
+                  key: "logo",
+                  icon: ImageIcon,
+                  fallbackImage: storeLogo,
+                  label: "Shop logo",
+                  type: "image",
+                },
                 {
                   key: "backupRetention",
+                  icon: Database,
                   label: "Backups to retain",
                   type: "number",
                   hint: "1–365 automatically managed backups.",
                 },
                 {
                   key: "allowNegativeStock",
+                  icon: Boxes,
                   label: "Allow authorized stock overrides",
                   type: "checkbox",
                   hint: "Only managers and admins may sell beyond available stock.",
@@ -6145,7 +6981,7 @@ function Preferences() {
       {tab === "pricing" && (
         <Section
           title="Customer-specific prices"
-          subtitle="A customer price takes precedence over retail and wholesale pricing."
+          subtitle="A customer price overrides the normal selling price."
           action={
             <Button
               kind="primary"
@@ -6357,10 +7193,9 @@ function Preferences() {
             </p>
             <h3>3. Make a sale</h3>
             <p>
-              Press F2, find products by name, and choose retail or wholesale
-              pricing. Select a customer for credit, enter the amount paid, and
-              complete the sale with F9. Preview and print A5, A4, 58 mm, or 80
-              mm invoices.
+              Press F2, find products by name and enter the quantity. Select a
+              customer for credit, enter the amount paid, and complete the sale
+              with F9. Preview and print A5, A4, 58 mm, or 80 mm invoices.
             </p>
             <h3>4. Udhaar &amp; Loans</h3>
             <p>
@@ -6376,7 +7211,7 @@ function Preferences() {
           </div>
         </Modal>
       )}
-    </>
+    </div>
   );
 }
 

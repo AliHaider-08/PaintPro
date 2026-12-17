@@ -1,6 +1,6 @@
 {
   "name": "paintpro",
-  "version": "1.0.1",
+  "version": "1.0.20",
   "description": "Offline paint store management and point of sale",
   "author": "Devzone System",
   "private": true,
@@ -60,6 +60,10 @@
       "dist/**",
       "dist-electron/**",
       "generated/prisma/**",
+      "!generated/prisma/*.tmp*",
+      "!**/*.db",
+      "!**/*.db-*",
+      "!**/*.sqlite",
       "assets/**",
       "package.json",
       "node_modules/**"

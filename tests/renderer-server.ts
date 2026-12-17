@@ -21,6 +21,7 @@ export async function startRendererFixture(root: string, directory: string) {
     shopName: "QA Paint Store",
     currency: "PKR",
   });
+  await service.login({ username: "admin", password: "qa-password-123" });
   const product = await service.saveMaster({
     entity: "product",
     values: { name: "QA Paint", sku: "QA-RENDER" },

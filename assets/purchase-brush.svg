@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 220" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="pink" x1="0" y1="0" x2=".2" y2="1">
+      <stop stop-color="#d61453" stop-opacity=".5"/>
+      <stop offset=".46" stop-color="#ed6294" stop-opacity=".27"/>
+      <stop offset="1" stop-color="#f5bed2" stop-opacity="0"/>
+    </linearGradient>
+    <g id="swipe">
+      <path fill="url(#pink)" d="M0 210 Q122 150 224 115 L180 128 Q330 48 508 18 L459 32 Q630 -4 781 44 L739 40 L825 77 L814 74 L856 154 Q754 108 655 132 L690 117 Q546 120 420 199 L442 181 L369 220 H0Z"/>
+      <path fill="#e23572" opacity=".18" d="M94 178 Q366 40 522 31 L494 41 Q627 17 756 47 Q607 16 487 52 L505 45 Q340 70 94 178"/>
+      <path fill="#fff" opacity=".55" d="M99 186 Q262 101 373 69 L306 99 L347 87 L225 132 L250 115Z"/>
+      <path fill="none" stroke="#e86999" stroke-width="3" opacity=".24" d="M160 132 Q330 37 515 15 M394 34 L444 24 M546 24 Q680 13 771 49 M208 139 L283 106"/>
+    </g>
+  </defs>
+  <use href="#swipe" transform="translate(55 71) scale(.9 .92)" opacity=".76"/>
+  <use href="#swipe" transform="translate(430 2) scale(1.03 1.2)"/>
+</svg>
