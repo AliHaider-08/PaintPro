@@ -2,14 +2,27 @@
 
 ## Set up the store
 
-1. Launch PaintPro. Create your own administrator username and a password of at least 10 characters. Keep this password in a safe place. Select **Create store**, then enter your username and password on the **Sign in** screen. Each subsequent launch opens **Sign in**. Remember me saves only your username.
+1. Launch PaintPro. Create your own administrator username and a password of at least 15 characters. Keep this password in a safe place. Select **Create store**, then enter your username and password on the **Sign in** screen. Each subsequent launch opens **Sign in**. Remember me saves only your username.
 2. In Settings, enter shop identity, currency, contact details, logo and receipt footer. Changing the currency code changes display; it does not convert existing financial amounts. Set the currency before recording transactions.
 3. Add categories. Enter the product name and optional brand under Products, then add each packaging size separately.
 4. Enter purchase cost, retail and wholesale prices, and minimum stock for each packaging variant.
 5. Set actual package capacity in the unit's base measurement. A 20-liter bucket has capacity 20; a 16-liter bucket has capacity 16. Never use the word “bucket” as a capacity assumption.
 6. Create suppliers and customers. Enter opening balances once. Set a customer's credit limit before making credit sales; zero permits only fully paid sales. Add staff with the appropriate roles.
 
+## Buying multiple shades
+
+Open **Purchases → New purchase → New product & pack**. Enter the product, brand and one colour. Copy the shade code exactly from the label, including leading zeros. The preview is an approximate screen colour. Leave colour and code blank for accessories.
+
+Fill in the quantity, capacity, unit and per-pack prices for each size being bought. Leave other quantities blank. Click **Add to purchase** once, repeat for the next shade and receive the purchase when delivered. For restocking, search for the existing pack directly on the purchase.
+
+Use **Reports → Colour-wise inventory** to see current counts by shade and pack. Existing products can be labelled under **Products → Edit**. Each product represents one shade across its packs. Earlier invoices keep their original descriptions.
+
 ## Category pack sizes
+
+In **New purchase → New product & pack**, select a category and fill only the rows you need. Brush and roller widths are labels. A 2 inch brush counts as one piece. A 500 ml pack is recorded as 0.5 L and a 250 g pack as 0.25 kg. Check the actual label before purchase.
+
+For suggested sizes, use **Add size** if your brand has another pack. Enter its label, capacity, unit and prices. Saved sizes appear when you choose the same product, brand and shade again. In Products, type a custom size or choose a suggestion. The fixed Paint, Paint Oil, Distemper and Sheet lists remain unchanged.
+
 
 In Categories, open a category, then select **Add package** for an existing product. Paint and Oil offer Gallon, Quarter and Pound. Distemper and Sheet offer Bucket, Gallon and Quarter. Choose the unit and enter the actual capacity printed on the pack. Save each size separately with its own prices and stock. Purchases and Point of Sale use these same packs.
 
@@ -21,19 +34,19 @@ Opening inventory is valued using the purchase cost entered on its variant. Purc
 
 ## Purchase and receive
 
-Create a supplier, then use Purchases → New purchase. Choose **New product & pack** to select the category, enter a name, check the supplier’s brand and enter the packaging, quantity and per-pack prices. An empty wholesale price uses the selling price. **Add to purchase** saves the product and pack in the catalog. Stock increases only when you receive the purchase. Select products, quantities, costs, any discount and additional charges. Record the amount paid and its account, or leave it at zero for supplier credit.
+Create a supplier, then use Purchases → New purchase. Choose **New product & pack** to select the category, enter a name, check the supplier’s brand and enter the packaging, quantity and per-pack prices. An empty wholesale price uses the selling price. **Add to purchase** saves the product and pack in the catalog. Stock increases only when you receive the purchase. Select products, quantities, costs, any discount and additional charges. Choose **Cash** to pay the full total now. The amount updates automatically. Choose **Udhaar** to leave the full amount due or enter a partial payment. Check the supplier balance shown for this purchase. For any immediate payment, select the payment method and account before clicking **Receive purchase**.
 
-Choose **Purchase order** when the goods have not arrived. Orders do not change stock or supplier debt. Click **Receive** once the goods arrive. Orders cannot be received twice. Enter the amount paid when receiving a purchase.
+Choose **Purchase order** when the goods have not arrived. Orders do not change stock or supplier debt. Click **Receive** once the goods arrive. Orders cannot be received twice. Record payment for a previously ordered delivery through supplier Udhaar.
 
 ## Sell at the counter
 
 1. Press **F2** to open POS.
-2. Search by product name or brand. Click the correct size, or press Enter when only one result matches.
+2. Search by product name, brand, colour or shade code. Click the correct size, or press Enter when only one result matches.
 3. Adjust quantities. The POS uses the standard selling price unless a customer-specific price is saved.
 4. Select a customer for partial or credit sales. Walk-in sales must be fully paid.
 5. Authorized staff can enter a fixed currency discount. Select cash, bank transfer or card and the matching account. PaintPro records the payment; it does not connect to a card terminal or banking gateway.
 6. Enter the amount received or click **Pay in full**. Press **F9** or click Complete sale.
-7. Choose A4, 58 mm or 80 mm in the invoice preview. Save a PDF or print. Under **Settings → Billing & printing**, select the Windows print dialog or a specific printer for direct printing. Choose the default paper size and copies, print a test page, then save. To install a printer, choose **Add printer in Windows**, finish setup, then click **Refresh**. Reprint through Sales History.
+7. Receipts default to A4 portrait (210 × 297 mm). You can also choose A5, 58 mm or 80 mm in the invoice preview. Save a PDF or print. Under **Settings → Billing & printing**, select the Windows print dialog or a specific printer for direct printing. Choose the default paper size and copies, print a test page, then save. To install a printer, choose **Add printer in Windows**, finish setup, then click **Refresh**. Reprint through Sales History.
 
 The system rejects insufficient stock by default. Only managers and administrators can use an explicitly enabled stock override. If a transaction fails, its financial and inventory changes are rolled back together.
 
@@ -133,3 +146,19 @@ Practice on a separate test data directory before entering live records:
 Verify balances with the store owner or accountant before starting live use. Keep training records separate from business records.
 
 Product developed by **Devzone System**.
+
+## Privacy Account
+
+On the admin dashboard, open **Privacy Account** and re-enter your admin sign-in password. Choose a date and Daily, Weekly (Monday to Sunday), Monthly or Yearly. Total sales are before returns. Net sales subtract sales returns. Gross profit subtracts the adjusted cost of goods sold. Net profit also deducts expenses and stock damage. Cash loans and repayment collections do not count as sales.
+
+Choose **Lock now** to close. Switching windows, closing the panel or waiting two minutes locks it again. Gross profit and Net profit in Reports also require administrator verification. Exported files are ordinary files, so keep them private.
+
+## Account security
+
+Change the administrator password in **Settings → Users → Change admin password**. Verify the current password and enter the new password twice. Sign in again after saving. New passwords must be 15–128 characters. Choose a unique passphrase. Older passwords continue to work and their storage is upgraded on successful sign-in.
+
+Creating or editing a cashier and restoring a backup require the current administrator password. A cashier whose account changes must sign in again. Five wrong passwords start a 30-second delay. Further failures increase the delay up to 15 minutes. Restarting the app does not remove it.
+
+Each window signs out after 15 minutes without keyboard, pointer or wheel input. Locking Windows or putting it to sleep signs out all windows. Save any open work first. Unsaved carts and forms are cleared. Remember me stores only the username.
+
+The database and backups contain business data and password hashes. Limit access to the Windows account and backup files. Store copies on protected drives. Backups restore the credentials from the time the backup was made.

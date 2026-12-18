@@ -1,3 +1,6 @@
+import {categorySizes,packDefaults,fixedSizes} from "../electron/category-sizes";
+import { previewAmount, stockValue } from "../electron/return-values";
+import { privacyRange } from "../src/privacy-range";
 import { storeCategories } from "../electron/store-categories";
 import { describe, it, expect, afterEach } from "vitest";
 import { initialize } from "../electron/database";
@@ -94,6 +97,88 @@ async function fixture(stock = 20) {
   };
 }
 describe("PaintPro transactional operations", () => {
+  it("catalog deletion removes unused packs and empty categories only for admins", async () => {
+    const { s, variant } = await fixture(0);
+    const { products: [product], categories } = await s.snapshot();
+    const category = categories.find(c => c.id === product.categoryId)!;
+    const remove = (entity: string, row: typeof product | typeof category) =>
+      s.execute("deleteCatalogItem", { entity, id: row.id, name: row.name });
+    await expect(remove("category", category)).rejects.toThrow(/Move all products/);
+    const admin = s.user;
+    s.user = { ...admin, role: "Cashier", permissions: ["catalog"] };
+    await expect(remove("product", product)).rejects.toThrow(/administrator/);
+    s.user = admin;
+    await expect(remove("product", { ...product, name: "Stale" })).rejects.toThrow(/changed/);
+    await remove("product", product);
+    await remove("category", category);
+    expect(await s.db.productVariant.findUnique({ where: { id: variant.id } })).toBeNull();
+    expect(await s.db.auditLog.count({ where: { action: { in: ["DELETE_CATEGORY", "DELETE_PRODUCT"] } } })).toBe(2);
+  });
+  it("catalog deletion protects stock and historical sales after sellout", async () => {
+    const { s, sale } = await fixture(1);
+    const [product] = (await s.snapshot()).products;
+    const remove = () => s.execute("deleteCatalogItem", {entity:"product", id:product.id, name:product.name});
+    await expect(remove()).rejects.toThrow(/stock/);
+    await sale();
+    await expect(remove()).rejects.toThrow(/linked records/);
+    expect((await s.snapshot()).sales).toHaveLength(1);
+  });
+  it("posts purchase Udhaar only to the selected supplier and adds stock once", async () => {
+    const {s, supplier, variant, account} = await fixture(0);
+    const selected = await s.saveMaster({entity:"supplier", values:{name:"Second Supplier"}});
+    const bill = await s.purchase({
+      supplierId:selected.id, terms:"Udhaar", payment:{amount:0},
+      items:[{variantId:variant.id,quantity:4,price:250}],
+    });
+    const verify = async (due:number) => {
+      const snapshot = await s.snapshot();
+      expect(snapshot.suppliers.find(p => p.id === supplier.id)?.balance).toBe(0);
+      expect(snapshot.suppliers.find(p => p.id === selected.id)).toMatchObject({balance:due,loanBalance:0});
+      expect(snapshot.purchases[0]).toMatchObject({supplierId:selected.id,outstanding:due});
+      expect(snapshot.variants[0].stock?.quantity).toBe(4000);
+      const ledger = await report(s,{name:"Supplier ledgers",from:"2020-01-01",to:"2099-12-31"});
+      expect(ledger.rows.filter(row=>row.Reference===bill.number).map(row=>row.Party)).toEqual(["Second Supplier"]);
+      expect(ledger.rows.filter(row=>row.Party==="Second Supplier").at(-1)?.Balance).toBe("PKR "+(due/100).toFixed(2));
+    };
+    await verify(100000);
+    expect(await s.db.cashTransaction.count()).toBe(0);
+    await s.payment({kind:"supplier",partyId:selected.id,invoiceId:bill.id,amount:300,accountId:account.id});
+    await verify(70000);
+  });
+  it("purchase terms reconcile cash, full Udhaar and partial supplier debt", async () => {
+    const { s, supplier, variant, account } = await fixture(0);
+    const buy = (terms: string, amount: number) => s.purchase({
+      terms, supplierId: supplier.id, items: [{variantId: variant.id, quantity: 2, price: 500}],
+      discount: 125, charges: 25, payment: { amount, accountId: account.id },
+    });
+    await expect(buy("Cash", 0)).rejects.toThrow(/full payment/);
+    await expect(buy("Udhaar", 900)).rejects.toThrow(/remaining supplier/);
+    await buy("Cash", 900);
+    const balance = async () => (await s.snapshot()).suppliers[0].balance;
+    expect(await balance()).toBe(0);
+    await buy("Udhaar", 0);
+    expect(await balance()).toBe(90000);
+    await buy("Udhaar", 500);
+    expect(await balance()).toBe(130000);
+    expect(await s.db.purchasePayment.count()).toBe(2);
+    expect((await s.snapshot()).variants[0].stock?.quantity).toBe(6000);
+  });
+  it("protects variant ownership, valuation and opening stock during edits", async () => {
+    const { s, product, variant, unit } = await fixture();
+    const other = await s.saveMaster({entity:"product", values:{name:"Other paint"}});
+    const edit = (patch: object) => s.saveMaster({entity:"variant", values:{
+      id:variant.id, productId:product.id, packageSize:"1 liter", unitId:unit.id,
+      capacity:1, cost:100, retail:160, wholesale:130, ...patch
+    }});
+    await expect(edit({productId:other.id})).rejects.toThrow(/another product/);
+    await expect(edit({cost:30})).rejects.toThrow(/calculated/);
+    await expect(edit({capacity:3})).rejects.toThrow(/capacity/);
+    await expect(edit({openingStock:30})).rejects.toThrow(/Adjustments/);
+    await edit({});
+    expect((await s.snapshot()).variants[0]).toMatchObject({productId:product.id, cost:10000, retail:16000, stock:{quantity:20000}});
+    for (const entity of ["category","brand"])
+      await expect(s.saveMaster({entity,values:{name:" TEST   "+entity}})).rejects.toThrow(/already exists/);
+  });
   it("initializes an empty configurable store and restarts without duplicate seed records", async () => {
     const f = await fixture();
     const snap = await f.s.snapshot();
@@ -740,6 +825,46 @@ describe("PaintPro transactional operations", () => {
     expect(await f.s.db.sale.count()).toBe(1);
     expect((await f.s.snapshot()).accounts[0].balance).toBe(15000);
   });
+  it("uses calendar periods including leap days and Monday week boundaries", () => {
+    expect(privacyRange("Daily", "2024-02-29")).toEqual({
+      from: "2024-02-29",
+      to: "2024-02-29",
+    });
+    expect(privacyRange("Weekly", "2025-01-05")).toEqual({
+      from: "2024-12-30",
+      to: "2025-01-05",
+    });
+    expect(privacyRange("Monthly", "2024-02-14")).toEqual({
+      from: "2024-02-01",
+      to: "2024-02-29",
+    });
+    expect(privacyRange("Yearly", "2024-02-29")).toEqual({
+      from: "2024-01-01",
+      to: "2024-12-31",
+    });
+  });
+  it("protects profit reports across windows, locks and logouts", async () => {
+    const { s } = await fixture();
+    const query = { name: "Net profit", from: "2020-01-01", to: "2099-12-31" };
+    await expect(report(s, query)).rejects.toThrow("Unlock Privacy");
+    const credentials = { username: "admin", password: "testing-secret-123" };
+    const access = await s.unlockPrivacy(credentials);
+    const req = { ...query, privacyToken: access.token };
+    const other = new StoreService(s.db);
+    await other.login(credentials);
+    await expect(report(other, req)).rejects.toThrow("Unlock Privacy");
+    s.lockPrivacy();
+    await expect(report(s, req)).rejects.toThrow("Unlock Privacy");
+    req.privacyToken = (await s.unlockPrivacy(credentials)).token;
+    await s.logout();
+    await s.login(credentials);
+    await expect(report(s, req)).rejects.toThrow("Unlock Privacy");
+    for (let i = 0; i < 5; i++)
+      await expect(s.unlockPrivacy({ password: "wrong" })).rejects.toThrow(
+        "Incorrect",
+      );
+    await expect(s.unlockPrivacy(credentials)).rejects.toThrow("Too many");
+  });
   it("calculates profit from revenue and COGS, excluding credit collections", async () => {
     const f = await fixture();
     const sale = await f.sale(2, 0);
@@ -758,8 +883,16 @@ describe("PaintPro transactional operations", () => {
     });
     const r = await report(f.s, {
       name: "Net profit",
+      privacyToken: (
+        await f.s.unlockPrivacy({ password: "testing-secret-123" })
+      ).token,
       from: "2020-01-01",
       to: "2099-12-31",
+    });
+    expect(r.totals).toMatchObject({
+      sales: 30000,
+      grossProfit: 10000,
+      netProfit: 8000,
     });
     expect(r.rows.find((r) => r.Metric === "Gross profit")?.Amount).toBe(
       "PKR 100.00",
@@ -836,6 +969,7 @@ describe("PaintPro transactional operations", () => {
         name: "Cashier",
         username: "cashier",
         password: "cashier-password",
+        adminPassword: "testing-secret-123",
         roleId: role.id,
       },
     });
@@ -890,8 +1024,12 @@ describe("PaintPro transactional operations", () => {
   it("generates every report, escaped invoices for all paper sizes, and valid Excel archives", async () => {
     const f = await fixture();
     await f.sale();
+    const { token } = await f.s.unlockPrivacy({
+      password: "testing-secret-123",
+    });
     for (const name of reportNames) {
       const r = await report(f.s, {
+        privacyToken: token,
         name,
         from: "2020-01-01",
         to: "2099-12-31",
@@ -901,7 +1039,8 @@ describe("PaintPro transactional operations", () => {
     for (const format of ["A4", "58", "80"]) {
       const html = await invoiceHtml(f.s, 1, format);
       expect(html).toContain("Test Store");
-      expect(html).toContain("INV-");
+      expect(html).toContain("Invoice No. 01");
+      expect(html).toContain("Cash Bill");
       expect(html).toContain("150.00");
     }
     const archive = unzipSync(
@@ -971,6 +1110,9 @@ describe("PaintPro transactional operations", () => {
     expect(returned.cogs).toBe(75000);
     const r = await report(f.s, {
       name: "Gross profit",
+      privacyToken: (
+        await f.s.unlockPrivacy({ password: "testing-secret-123" })
+      ).token,
       from: "2020-01-01",
       to: "2099-12-31",
     });
@@ -1037,6 +1179,9 @@ describe("PaintPro transactional operations", () => {
     });
     const r = await report(f.s, {
       name: "Gross profit",
+      privacyToken: (
+        await f.s.unlockPrivacy({ password: "testing-secret-123" })
+      ).token,
       from: "2020-01-01",
       to: "2099-12-31",
     });
@@ -1126,6 +1271,9 @@ describe("PaintPro transactional operations", () => {
     expect(await f.s.db.financialReversal.count()).toBe(1);
     const r = await report(f.s, {
       name: "Net profit",
+      privacyToken: (
+        await f.s.unlockPrivacy({ password: "testing-secret-123" })
+      ).token,
       from: "2020-01-01",
       to: "2099-12-31",
     });
@@ -1156,6 +1304,7 @@ describe("PaintPro transactional operations", () => {
         name: "Cashier",
         username: "cashier",
         password: "cashier-password",
+        adminPassword: "testing-secret-123",
         roleId: role.id,
       },
     });
@@ -1234,6 +1383,19 @@ describe("PaintPro transactional operations", () => {
     await copyFile(back.path, file);
     const legacy = openDatabase(file);
     try {
+      await legacy.$executeRawUnsafe(
+        "ALTER TABLE stock_balances DROP COLUMN remainder",
+      );
+      await legacy.$executeRawUnsafe(
+        "ALTER TABLE sale_items DROP COLUMN totalCost",
+      );
+      await legacy.$executeRawUnsafe(
+        "ALTER TABLE stock_movements DROP COLUMN totalCost",
+      );
+      for (const field of ["colour", "shadeCode", "swatch"])
+        await legacy.$executeRawUnsafe(
+          "ALTER TABLE products DROP COLUMN " + field,
+        );
       await legacy.$executeRawUnsafe("ALTER TABLE sales DROP COLUMN deletedAt");
       await legacy.$executeRawUnsafe(
         "ALTER TABLE suppliers DROP COLUMN brandId",
@@ -1241,6 +1403,7 @@ describe("PaintPro transactional operations", () => {
       await legacy.$executeRawUnsafe(
         "ALTER TABLE categories DROP COLUMN image",
       );
+      await legacy.$executeRawUnsafe("DROP TABLE auth_limits");
       await legacy.$executeRawUnsafe("DROP TABLE loan_entries");
       await legacy.$executeRawUnsafe("DROP TABLE customer_order_items");
       await legacy.$executeRawUnsafe("DROP TABLE customer_orders");
@@ -1316,5 +1479,397 @@ describe("PaintPro transactional operations", () => {
       ),
     ).rejects.toThrow("newer than or incompatible");
     expect(await f.s.db.sale.count()).toBe(1);
+  });
+});
+
+describe("Exact invoice and stock values", () => {
+  async function profit(f: Awaited<ReturnType<typeof fixture>>) {
+    return (
+      await report(f.s, {
+        name: "Net profit",
+        from: "2020-01-01",
+        to: "2099-12-31",
+        privacyToken: (
+          await f.s.unlockPrivacy({ password: "testing-secret-123" })
+        ).token,
+      })
+    ).totals;
+  }
+  async function buy(
+    f: Awaited<ReturnType<typeof fixture>>,
+    quantity: number,
+    price: number,
+    discount = 0,
+    amount = 0,
+    charges = 0,
+  ) {
+    return f.s.purchase({
+      supplierId: f.supplier.id,
+      items: [{ variantId: f.variant.id, quantity, price }],
+      discount,
+      charges,
+      payment: { accountId: f.account.id, amount },
+    });
+  }
+  async function back(
+    f: Awaited<ReturnType<typeof fixture>>,
+    type: string,
+    quantity: number,
+  ) {
+    const item =
+      type === "SALE"
+        ? await f.s.db.saleItem.findFirstOrThrow()
+        : await f.s.db.purchaseItem.findFirstOrThrow();
+    return f.s.returnInvoice({
+      type,
+      invoiceId: "saleId" in item ? item.saleId : item.purchaseId,
+      reason: "Audit",
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity }],
+    });
+  }
+  it("cross checks purchase to partial sale to return and profit", async () => {
+    const f = await fixture(0);
+    await buy(f, 10, 100, 50, 500, 20);
+    await f.sale(4, 300, 20);
+    await back(f, "SALE", 1);
+    await f.s.expense({
+      category: "Rent",
+      description: "Rent",
+      amount: 20,
+      accountId: f.account.id,
+    });
+    const d = await f.s.snapshot();
+    expect(d.variants[0].stock?.quantity).toBe(7000);
+    expect(d.suppliers[0].balance).toBe(47000);
+    expect(d.customers[0].balance).toBe(13500);
+    expect(d.accounts[0].balance).toBe(-22000);
+    expect(await profit(f)).toMatchObject({
+      sales: 58000,
+      returns: 14500,
+      revenue: 43500,
+      cogs: 29100,
+      grossProfit: 14400,
+      netProfit: 12400,
+    });
+  });
+  it("partial discounted supplier credit", async () => {
+    const f = await fixture(0);
+    await buy(f, 300, 100, 1);
+    await back(f, "PURCHASE", 150);
+    const d = await f.s.snapshot();
+    expect(d.suppliers[0].balance).toBe(1499950);
+  });
+  it("split returns should cancel sale cost", async () => {
+    const f = await fixture(0);
+    await buy(f, 1, 100.01);
+    await f.sale();
+    await back(f, "SALE", 0.5);
+    await back(f, "SALE", 0.5);
+    expect((await profit(f))?.netProfit).toBe(0);
+  });
+  it("POS subtotal matches saved value", async () => {
+    const f = await fixture();
+    await f.s.db.productVariant.update({
+      where: { id: f.variant.id },
+      data: { retail: 11500 },
+    });
+    await f.sale(0.145, 0);
+    const d = await f.s.snapshot();
+    expect(d.sales[0].total).toBe(1668);
+    expect(previewAmount(d.variants[0].retail, 0.145)).toBe(d.sales[0].total);
+  });
+  it("purchase subtotal matches saved value", async () => {
+    const f = await fixture(0);
+    await buy(f, 0.5, 128.17);
+    expect((await f.s.snapshot()).purchases[0].total).toBe(6409);
+    expect(previewAmount(128.17 * 100, 0.5)).toBe(
+      (await f.s.snapshot()).purchases[0].total,
+    );
+  });
+
+  it("full batch profit includes the purchase discount", async () => {
+    const f = await fixture(0);
+    await buy(f, 300, 100, 1);
+    await f.sale(300, 45000);
+    expect((await profit(f))?.netProfit).toBe(1500100);
+  });
+  it("ordering, charges and payment report correctly on a standard batch", async () => {
+    const f = await fixture(0);
+    await buy(f, 10, 100, 50, 500, 20);
+    await f.sale(10, 1500);
+    expect((await profit(f))?.netProfit).toBe(53000);
+  });
+  it("damaged full return costs the business the item cost", async () => {
+    const f = await fixture();
+    const sale = await f.sale();
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    await f.s.returnInvoice({
+      type: "SALE",
+      invoiceId: sale.id,
+      accountId: f.account.id,
+      items: [{ itemId: item.id, quantity: 1, damaged: true }],
+      reason: "Damage",
+    });
+    expect(await profit(f)).toMatchObject({
+      revenue: 0,
+      grossProfit: 0,
+      damage: 10000,
+      netProfit: -10000,
+    });
+  });
+
+  it("conserves stock value across repeated sales and a restart", async () => {
+    const f = await fixture(0);
+    await buy(f, 300, 100, 1);
+    await f.sale(100, 15000);
+    await f.s.db.$disconnect();
+    f.s.db = await initialize(f.file, f.migrations);
+    const d = await f.s.snapshot();
+    expect(stockValue(d.variants[0]) + d.sales[0].cogs).toBe(2999900);
+    await f.sale(200, 30000);
+    expect((await profit(f))?.netProfit).toBe(1500100);
+  });
+});
+
+describe("Shade purchasing", () => {
+  it("keeps two colours and three packs separate across sale, invoice, report and return", async () => {
+    const f = await fixture(0);
+    const category = await f.s.db.category.findFirstOrThrow({
+      where: { name: "Distemper" },
+    });
+    const packs = ["Bucket", "Gallon", "Quarter"].map((packageSize, index) => ({
+      packageSize,
+      unitId: f.unit.id,
+      quantity: 10,
+      capacity: [16, 4, 1][index],
+      cost: [4000, 1500, 400][index],
+      retail: [4500, 1800, 500][index],
+    }));
+    const values = {
+      categoryId: category.id,
+      name: "Plastic Distemper",
+      brandName: "Master",
+      colour: "Sky Blue",
+      shadeCode: "0103",
+      swatch: "#87ceeb",
+      packs,
+    };
+    const add = (patch: Record<string, unknown> = {}) =>
+      f.s.saveMaster({
+        entity: "purchaseProduct",
+        values: { ...values, ...patch },
+      }) as Promise<{
+        id: number;
+        lines: { variantId: number; quantity: number; price: number }[];
+      }>;
+    const blue = await add();
+    const white = await add({
+      colour: "White",
+      shadeCode: "0101",
+      swatch: "#ffffff",
+    });
+    expect(
+      (await add({ name: " plastic  DISTEMPER ", brandName: "master" })).lines,
+    ).toEqual(blue.lines);
+    await expect(add({ colour: "Red" })).rejects.toThrow("already listed");
+    await expect(add({ packs: [packs[0], packs[0]] })).rejects.toThrow(
+      "only once",
+    );
+    await expect(
+      add({
+        shadeCode: "bad",
+        packs: [packs[0], { ...packs[2], packageSize: "Pound" }],
+      }),
+    ).rejects.toThrow();
+    expect(await f.s.db.product.count({ where: { name: values.name } })).toBe(
+      2,
+    );
+    const items = [...blue.lines, ...white.lines];
+    await f.s.purchase({
+      supplierId: f.supplier.id,
+      items,
+      payment: { amount: 0 },
+    });
+    const sale = await f.s.sale({
+      mode: "Retail",
+      items: [{ variantId: blue.id, quantity: 2 }],
+      payment: { amount: 9000, accountId: f.account.id },
+    });
+    expect(await invoiceHtml(f.s, sale.id, "A5")).toContain(
+      "Sky Blue · 0103 · Bucket",
+    );
+    const inventory = await report(f.s, {
+      name: "Colour-wise inventory",
+      from: "2020-01-01",
+      to: "2099-01-01",
+    });
+    expect(inventory.rows).toHaveLength(6);
+    expect(
+      inventory.rows.find((i) => i.Shade === "0103" && i.Package === "Bucket")
+        ?.Stock,
+    ).toBe(8);
+    expect(inventory.rows.filter((i) => i.Stock === 10)).toHaveLength(5);
+    const item = await f.s.db.saleItem.findFirstOrThrow();
+    await f.s.returnInvoice({
+      type: "SALE",
+      invoiceId: sale.id,
+      accountId: f.account.id,
+      reason: "Unused",
+      items: [{ itemId: item.id, quantity: 2 }],
+    });
+    const stock = await f.s.db.stockBalance.findMany({
+      where: { variantId: { in: items.map((i) => i.variantId) } },
+    });
+    expect(stock.filter((i) => i.quantity === 10000)).toHaveLength(6);
+  });
+});
+
+describe("Account security", () => {
+  const credentials = { username: "admin", password: "testing-secret-123" };
+  it("persists failed logins across windows and restarts, and clears them on successful login", async () => {
+    const f = await fixture();
+    await f.s.logout();
+    const other = new StoreService(f.s.db);
+    for (let i = 0; i < 5; i++)
+      await expect(
+        (i % 2 ? other : f.s).login({ ...credentials, password: "wrong" }),
+      ).rejects.toThrow("Invalid username");
+    await f.s.db.$disconnect();
+    f.s.db = await initialize(f.file, f.migrations);
+    await expect(f.s.login(credentials)).rejects.toThrow("Too many");
+    await f.s.db.authLimit.updateMany({ data: { blockedUntil: new Date(0) } });
+    await f.s.login(credentials);
+    expect(await f.s.db.authLimit.count()).toBe(0);
+    expect(
+      await f.s.db.auditLog.count({ where: { action: "AUTH_LOCKOUT" } }),
+    ).toBe(1);
+  });
+  it("upgrades the previous scrypt format at login without changing the password", async () => {
+    const f = await fixture();
+    await f.s.logout();
+    const { scryptSync, randomBytes } = await import("node:crypto");
+    const salt = randomBytes(16).toString("hex");
+    const password = "short-old-1";
+    const passwordHash =
+      salt + ":" + scryptSync(password, salt, 64).toString("hex");
+    await f.s.db.user.updateMany({ data: { passwordHash } });
+    await f.s.login({ username: "admin", password });
+    const user = await f.s.db.user.findFirstOrThrow();
+    expect(user.passwordHash).toMatch(/^scrypt-64m-v1:/);
+    expect(JSON.stringify(await f.s.snapshot())).not.toContain(
+      user.passwordHash,
+    );
+    await f.s.logout();
+    await f.s.login({ username: "admin", password });
+  });
+  it("rejects weak and unauthorized changes, revokes sessions and keeps credentials out of audits", async () => {
+    const { s } = await fixture();
+    const currentPassword = credentials.password,
+      newPassword = "my new long test phrase";
+    const { token } = await s.unlockPrivacy(credentials);
+    for (const weak of ["short", "aaaaaaaaaaaaaaaaaaaa", "Password12345678"])
+      await expect(
+        s.changePassword({ currentPassword, newPassword: weak }),
+      ).rejects.toThrow();
+    await expect(
+      s.changePassword({ currentPassword: "wrong", newPassword }),
+    ).rejects.toThrow("Incorrect");
+    const role = await s.db.role.findFirstOrThrow({ where: { name: "Admin" } });
+    const values = {
+      username: "other",
+      name: "Other",
+      roleId: role.id,
+      password: newPassword,
+    };
+    await expect(s.saveMaster({ entity: "user", values })).rejects.toThrow();
+    await expect(
+      s.saveMaster({
+        entity: "user",
+        values: { ...values, adminPassword: currentPassword },
+      }),
+    ).rejects.toThrow("Only cashier");
+    await s.execute("changePassword", { currentPassword, newPassword });
+    expect(s.user).toBeNull();
+    await expect(s.snapshot()).rejects.toThrow();
+    await expect(s.login(credentials)).rejects.toThrow("Invalid username");
+    await s.login({ ...credentials, password: newPassword });
+    expect(() => s.requirePrivacy(token)).toThrow();
+    const audit = JSON.stringify(await s.db.auditLog.findMany());
+    expect(audit).not.toContain(newPassword);
+    expect(audit).not.toContain(currentPassword);
+  });
+});
+
+describe("Invoice numbering and payment labels",()=>{
+  it("keeps old references and allocates sequential numbers including after returns and restart",async()=>{
+    const f=await fixture();
+    const old=await f.sale(1,0);
+    await f.s.db.sale.update({where:{id:old.id},data:{number:"INV-legacy"}});
+    const cash=await f.sale();
+    expect(cash.number).toBe("01");
+    const item=await f.s.db.saleItem.findFirstOrThrow({where:{saleId:cash.id}});
+    await f.s.returnInvoice({type:"SALE",invoiceId:cash.id,accountId:f.account.id,reason:"Return",items:[{itemId:item.id,quantity:1}]});
+    await f.s.execute("deleteSale",{id:cash.id,number:cash.number});
+    await f.s.db.$disconnect();
+    f.s.db=await initialize(f.file,f.migrations);
+    await expect(f.sale(100,15000)).rejects.toThrow();
+    expect((await f.sale()).number).toBe("02");
+    expect(await invoiceHtml(f.s,old.id,"A4")).toContain("Invoice No. INV-legacy");
+    await f.s.db.sale.update({where:{id:old.id},data:{number:"99"}});
+    expect((await f.sale()).number).toBe("100");
+  });
+  it("keeps settled Udhaar receipts identifiable and prints the shop details",async()=>{
+    const f=await fixture();
+    for(const paid of [0,50,150]){
+      const sale=await f.sale(1,paid);
+      const html=await invoiceHtml(f.s,sale.id,"A4");
+      expect(html).toContain("Shewa Adda Mardan Swabi Road");
+      expect(html).toContain("03146853300");
+      expect(html).toContain(paid===150?"Cash Bill":"Udhaar Receipt");
+      if(paid<150){
+        await f.s.payment({kind:"customer",partyId:f.customer.id,invoiceId:sale.id,amount:150-paid,accountId:f.account.id});
+        const settled=await invoiceHtml(f.s,sale.id,"A4");
+        expect(settled).toContain("Udhaar Receipt");
+        expect(settled).toContain('class="status">Paid');
+      }
+    }
+  });
+});
+
+describe("Category packaging suggestions",()=>{
+  it("provides unique suggestions with sensible pack conversions",async()=>{
+    const f=await fixture();
+    const names=(await f.s.db.category.findMany()).map(c=>c.name).filter(n=>n!=="Test Category");
+    for(const name of names){
+      const sizes=categorySizes(name);
+      expect(sizes.length,name).toBeGreaterThan(0);
+      expect(new Set(sizes).size,name).toBe(sizes.length);
+    }
+    expect(categorySizes(" Brushes ")).toContain("2 inch");
+    expect(packDefaults("2 inch")).toMatchObject({symbol:"pc",capacity:1});
+    expect(packDefaults("1 L tin")).toMatchObject({symbol:"L",capacity:1});
+    expect(packDefaults("400 ml")).toMatchObject({symbol:"L",capacity:0.4});
+    expect(packDefaults("250 g")).toMatchObject({symbol:"kg",capacity:0.25});
+    expect(packDefaults("20 kg")).toMatchObject({symbol:"kg",capacity:20});
+    expect(fixedSizes("Paint")).toEqual(["Gallon","Quarter","Pound"]);
+    expect(fixedSizes("Distemper")).toEqual(["Bucket","Gallon","Quarter"]);
+    expect(categorySizes("My own category")).toEqual([]);
+  });
+  it("receives standard and custom brush widths without combining their stock",async()=>{
+    const f=await fixture(0);
+    const category=await f.s.db.category.findFirstOrThrow({where:{name:"Brushes"}});
+    const unit=await f.s.db.unit.findFirstOrThrow({where:{symbol:"pc"}});
+    const values={categoryId:category.id,name:"Bristle",packs:["1 inch","2 inch","3.5 inch"].map((packageSize,i)=>({
+      packageSize,unitId:unit.id,capacity:1,cost:50+i*10,retail:80+i*10,quantity:i+1
+    }))};
+    const saved=await f.s.saveMaster({entity:"purchaseProduct",values}) as {id:number;lines:Record<string,number>[]};
+    await f.s.purchase({supplierId:f.supplier.id,items:saved.lines,payment:{amount:0}});
+    const state=await f.s.snapshot();
+    expect(state.purchases[0].total).toBe(38000);
+    for(const line of saved.lines){
+      expect(state.variants.find(v=>v.id===line.variantId)?.stock?.quantity).toBe(line.quantity*1000);
+    }
+    expect((await f.s.saveMaster({entity:"purchaseProduct",values})).id).toBe(saved.id);
   });
 });

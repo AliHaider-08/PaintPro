@@ -60,6 +60,9 @@ model Unit {
   @@map("units")
 }
 model Product {
+  colour String @default("")
+  shadeCode String @default("")
+  swatch String @default("")
   id Int @id @default(autoincrement())
   name String
   sku String @unique
@@ -107,12 +110,14 @@ model Barcode {
   @@map("barcodes")
 }
 model StockBalance {
+  remainder Int @default(0)
   variantId Int @id
   variant ProductVariant @relation(fields:[variantId], references:[id])
   quantity Int @default(0)
   @@map("stock_balances")
 }
 model StockMovement {
+  totalCost Int?
   id Int @id @default(autoincrement())
   variantId Int
   variant ProductVariant @relation(fields:[variantId], references:[id])
@@ -219,6 +224,7 @@ model Sale {
   @@map("sales")
 }
 model SaleItem {
+  totalCost Int?
   id Int @id @default(autoincrement())
   saleId Int
   sale Sale @relation(fields:[saleId], references:[id])
@@ -479,4 +485,12 @@ model FinancialReversal {
   @@unique([kind,originalId])
   @@unique([kind,reversalId])
   @@map("financial_reversals")
+}
+
+model AuthLimit {
+  scope String @id
+  failures Int
+  updatedAt DateTime
+  blockedUntil DateTime
+  @@map("auth_limits")
 }

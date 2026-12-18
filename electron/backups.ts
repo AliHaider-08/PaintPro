@@ -121,7 +121,7 @@ export async function restore(
       },
     });
     await unlink(previous);
-    service.user = null;
+    service.endSession();
   } catch (error) {
     await service.db.$disconnect();
     if (installed)

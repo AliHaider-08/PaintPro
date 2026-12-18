@@ -1,5 +1,6 @@
+import { productName } from "./shades";
 import { loanLabel } from "./loan-label";
-import { saleLineValues } from "./return-values";
+import { invoiceLineValues, stockValue } from "./return-values";
 import { StoreService, Row } from "./service";
 import { sum, lineTotal } from "./validation";
 import { z } from "zod";
@@ -13,6 +14,7 @@ export const reportNames = [
   "Purchase history",
   "Gross profit",
   "Net profit",
+  "Colour-wise inventory",
   "Inventory valuation",
   "Low stock",
   "Stock movements",
@@ -28,6 +30,7 @@ export async function report(service: StoreService, input: unknown) {
   const p = z
     .object({
       name: z.enum(reportNames as [string, ...string[]]),
+      privacyToken: z.string().optional(),
       from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     })
@@ -42,6 +45,9 @@ export async function report(service: StoreService, input: unknown) {
     ].includes(p.name)
   )
     service.need("profit");
+  if (p.name === "Gross profit" || p.name === "Net profit")
+    service.requirePrivacy(p.privacyToken);
+  let totals;
   const s: Row = await service.snapshot(),
     currency = s.settings.currency || "PKR";
   const date = (v: unknown) =>
@@ -104,7 +110,7 @@ export async function report(service: StoreService, input: unknown) {
           : null;
     for (const sale of sales.filter((i) => !mode || i.mode === mode))
       if (p.name.includes("-wise")) {
-        const values = saleLineValues(sale.items, sale.total, sale.subtotal);
+        const values = invoiceLineValues(sale.items, sale.total, sale.subtotal);
         sale.items.forEach((i) => {
           const net = values.get(i.id)!;
           add(group(sale, i), net, 0, i.quantity);
@@ -149,11 +155,28 @@ export async function report(service: StoreService, input: unknown) {
     case "Net profit": {
       const damage = s.movements
         .filter((i) => i.type === "DAMAGE" && within(i.createdAt))
-        .reduce((v, i) => v + lineTotal(i.cost, -i.quantity), 0);
+        .reduce(
+          (v, i) => v + (i.totalCost ?? lineTotal(i.cost, -i.quantity)),
+          0,
+        );
+      const grossProfit = revenue - cogs;
+      const netProfit = grossProfit - sum(expenses, "amount") - damage;
+      if (p.name === "Net profit") {
+        totals = {
+          sales: sum(sales, "total"),
+          returns: sum(salesReturns, "total"),
+          revenue,
+          grossProfit,
+          netProfit,
+          cogs,
+          expenses: sum(expenses, "amount"),
+          damage,
+        };
+      }
       rows = [
         { Metric: "Net sales", Amount: money(revenue) },
         { Metric: "Cost of goods sold", Amount: money(cogs) },
-        { Metric: "Gross profit", Amount: money(revenue - cogs) },
+        { Metric: "Gross profit", Amount: money(grossProfit) },
       ];
       if (p.name === "Net profit")
         rows.push(
@@ -164,11 +187,27 @@ export async function report(service: StoreService, input: unknown) {
           { Metric: "Damaged stock loss", Amount: money(damage) },
           {
             Metric: "Net profit",
-            Amount: money(revenue - cogs - sum(expenses, "amount") - damage),
+            Amount: money(netProfit),
           },
         );
       break;
     }
+    case "Colour-wise inventory":
+      rows = s.variants
+        .filter((v) => v.product.colour || v.product.shadeCode)
+        .map((v) => ({
+          Colour: v.product.colour || "—",
+          Shade: v.product.shadeCode || "—",
+          Brand: v.product.brand?.name || "—",
+          Product: v.product.name,
+          Package: v.packageSize,
+          Stock: count(v.stock?.quantity || 0),
+        }))
+        .sort(
+          (a, b) =>
+            a.Colour.localeCompare(b.Colour) || a.Shade.localeCompare(b.Shade),
+        );
+      break;
     case "Inventory valuation":
     case "Low stock":
       rows = s.variants
@@ -178,7 +217,7 @@ export async function report(service: StoreService, input: unknown) {
             (v.stock?.quantity || 0) <= v.minimum,
         )
         .map((v) => ({
-          Product: v.product.name,
+          Product: productName(v.product),
           Package: v.packageSize,
           Unit: v.unit.symbol,
           Stock: count(v.stock?.quantity || 0),
@@ -186,7 +225,7 @@ export async function report(service: StoreService, input: unknown) {
           ...(p.name === "Inventory valuation"
             ? {
                 "Unit cost": money(v.cost),
-                Value: money(lineTotal(v.cost, v.stock?.quantity || 0)),
+                Value: money(stockValue(v as any)),
               }
             : {}),
         }));
@@ -196,7 +235,7 @@ export async function report(service: StoreService, input: unknown) {
         .filter((i) => within(i.createdAt))
         .map((i) => ({
           Date: date(i.createdAt),
-          Product: i.variant.product.name,
+          Product: productName(i.variant.product),
           Quantity: count(i.quantity),
           Type: i.type,
           Reference: i.reference,
@@ -351,5 +390,5 @@ export async function report(service: StoreService, input: unknown) {
         }));
       break;
   }
-  return { name: p.name, from: p.from, to: p.to, rows };
+  return { name: p.name, from: p.from, to: p.to, rows, totals };
 }

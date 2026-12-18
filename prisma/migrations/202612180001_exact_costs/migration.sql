@@ -1,0 +1,3 @@
+ALTER TABLE stock_balances ADD COLUMN remainder INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_items ADD COLUMN totalCost INTEGER;
+ALTER TABLE stock_movements ADD COLUMN totalCost INTEGER;

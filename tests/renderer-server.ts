@@ -42,11 +42,11 @@ export async function startRendererFixture(root: string, directory: string) {
   });
   const customer = await service.saveMaster({
     entity: "customer",
-    values: { name: "QA Customer", creditLimit: 5000 },
+    values: { name: "QA Customer", creditLimit: 20000000, openingBalance: 12345478.90 },
   });
   const supplier = await service.saveMaster({
     entity: "supplier",
-    values: { name: "QA Supplier" },
+    values: { name: "QA Supplier", openingBalance: 390420 },
   });
   const account = await service.db.cashAccount.findFirstOrThrow();
   await service.sale({
@@ -74,7 +74,7 @@ export async function startRendererFixture(root: string, directory: string) {
     values: {
       name: "QA Cashier",
       username: "cashier",
-      password: "qa-cashier-123",
+      password: "qa-cashier-12345",adminPassword:"qa-password-123",
       roleId: role.id,
     },
   });
@@ -104,6 +104,8 @@ export async function startRendererFixture(root: string, directory: string) {
                 "status",
                 "snapshot",
                 "report",
+                "unlockPrivacy",
+                "lockPrivacy",
                 "login",
                 "logout",
                 "reverse",

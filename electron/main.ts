@@ -1,4 +1,11 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import {
+  powerMonitor,
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  shell,
+} from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import { initialize } from "./database";
@@ -150,7 +157,7 @@ async function dispatch(
     const p = z
       .object({
         id: z.number().int().positive(),
-        format: z.enum(["A4", "A5", "58", "80"]).default("A5"),
+        format: z.enum(["A4", "A5", "58", "80"]).default("A4"),
       })
       .parse(payload);
     return invoiceHtml(service, p.id, p.format);
@@ -164,6 +171,7 @@ async function dispatch(
       })
       .parse(payload);
     const html = await invoiceHtml(service, p.id, p.format);
+    const { number } = await service.db.sale.findUniqueOrThrow({where:{id:p.id},select:{number:true}});
     const options = billingSchema.parse(await service.settings());
     if (p.operation === "print")
       await checkPrinter(window, options.printerName);
@@ -172,7 +180,7 @@ async function dispatch(
       html,
       p.format,
       p.operation,
-      `Invoice-${p.id}`,
+      `Invoice-${number.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
       options,
     );
   }
@@ -268,6 +276,9 @@ async function dispatch(
   }
   if (action === "restore") {
     service.need("settings");
+    await service.confirmAdmin(
+      z.object({ adminPassword: z.string() }).parse(payload).adminPassword,
+    );
     if (cashierWindow())
       throw new Error("Close the cashier window before restoring a backup.");
     const result = await dialog.showOpenDialog(window, {
@@ -285,6 +296,7 @@ async function dispatch(
         "A safety backup will be created first. You will need to sign in again.",
     });
     if (confirm.response !== 1) return { cancelled: true };
+    service.need("settings");
     await restore(
       service,
       result.filePaths[0],
@@ -297,10 +309,25 @@ async function dispatch(
   return service.execute(action, payload);
 }
 // Each window owns its authentication state. All requests share the store queue.
-const sessions = new Map<
-  Electron.WebContents,
-  { win: BrowserWindow; store: StoreService; cashierOnly: boolean }
->();
+const sessions = new Map<Electron.WebContents, WindowSession>();
+type WindowSession = {
+  win: BrowserWindow;
+  store: StoreService;
+  cashierOnly: boolean;
+  lastInput: number;
+  generation: number;
+};
+const idleLimit = 15 * 60_000;
+function expire(session: WindowSession) {
+  session.generation++;
+  session.store.endSession();
+  if (!session.win.isDestroyed())
+    session.win.webContents.send("paintpro:expired");
+}
+function checkIdle(session: WindowSession) {
+  if (session.store.user && (Date.now() < session.lastInput || Date.now() - session.lastInput >= idleLimit))
+    expire(session);
+}
 const cashierWindow = () =>
   [...sessions.values()].find((s) => s.cashierOnly)?.win;
 async function createStoreWindow(store: StoreService, cashierOnly: boolean) {
@@ -317,12 +344,20 @@ async function createStoreWindow(store: StoreService, cashierOnly: boolean) {
   });
 
   const contents = win.webContents;
-  sessions.set(contents, { win, store, cashierOnly });
+  sessions.set(contents, {
+    win,
+    store,
+    cashierOnly,
+    lastInput: Date.now(),
+    generation: 0,
+  });
+  win.on("blur", () => store.lockPrivacy());
+  contents.on("did-start-loading", () => store.lockPrivacy());
   win.on("closed", () => {
     sessions.delete(contents);
   });
   try {
-    if (process.env.PAINTPRO_DEV_URL)
+    if (!app.isPackaged && process.env.PAINTPRO_DEV_URL)
       await win.loadURL(process.env.PAINTPRO_DEV_URL);
     else await win.loadFile(path.join(app.getAppPath(), "dist", "index.html"));
     return win;
@@ -339,6 +374,7 @@ app.on("second-instance", () => {
 const writes = new Set([
   "saveMaster",
   "sale",
+  "deleteCatalogItem",
   "deleteSale",
   "restoreSale",
   "purchase",
@@ -364,10 +400,26 @@ app
   .then(async () => {
     if (!locked) return;
     service = new StoreService(await initialize(activeFile, migrations));
+    const expireAll = () => {
+      for (const session of sessions.values()) expire(session);
+    };
+    powerMonitor.on("lock-screen", expireAll);
+    powerMonitor.on("suspend", expireAll);
+    setInterval(() => {
+      for (const session of sessions.values()) checkIdle(session);
+    }, 5000).unref();
+    ipcMain.on("paintpro:activity", (event) => {
+      const session = sessions.get(event.sender);
+      if (!session || event.senderFrame !== event.sender.mainFrame) return;
+      checkIdle(session);
+      session.lastInput = Date.now();
+    });
     ipcMain.handle("paintpro:call", (event, action, payload) => {
       const session = sessions.get(event.sender);
       if (!session || event.senderFrame !== event.sender.mainFrame)
         return { ok: false, error: "Untrusted request" };
+      checkIdle(session);
+      const generation = session.generation;
       const task = queue.then(async () => {
         try {
           if (
@@ -376,10 +428,29 @@ app
           )
             throw new Error("Invalid request");
           if (session.win.isDestroyed()) throw new Error("Session closed");
+          checkIdle(session);
+          if (generation !== session.generation)
+            throw new Error("Session expired. Sign in again.");
+          if (
+            !session.store.user &&
+            !["status", "login", "setup", "logout", "lockPrivacy"].includes(
+              action,
+            )
+          )
+            throw new Error("Please sign in");
+          if (session.cashierOnly && action === "setup")
+            throw new Error("Setup requires the main window.");
+          if (action === "login" && session.store.user)
+            throw new Error("Sign out first.");
           const data =
             session.cashierOnly && action === "login"
               ? await session.store.login(payload, true)
               : await dispatch(session.win, session.store, action, payload);
+          if (generation !== session.generation) {
+            session.store.endSession();
+            throw new Error("Session expired. Sign in again.");
+          }
+          if (action === "login") session.lastInput = Date.now();
           if (writes.has(action) && !(data as any)?.cancelled) {
             for (const [contents, other] of sessions) {
               if (
@@ -393,14 +464,20 @@ app
                 payload?.entity === "user" &&
                 Number(payload.values?.id) === other.store.user.id
               ) {
-                other.store.user = null;
+                expire(other);
+                continue;
               }
               contents.send("paintpro:changed");
             }
           }
           return { ok: true, data };
         } catch (error: any) {
-          log(error);
+          log(
+            "Request failed: " +
+              (error instanceof z.ZodError
+                ? "validation"
+                : error.code || "operation"),
+          );
           return {
             ok: false,
             error:

@@ -1,8 +1,22 @@
+import { normal, sameShade, productName } from "./shades";
 import { orderedCategories } from "./store-categories";
-import { categorySizes } from "./category-sizes";
-import { returnValues } from "./return-values";
+import { fixedSizes } from "./category-sizes";
+import {
+  returnValues,
+  invoiceLineValues,
+  prorate,
+  stockValue,
+  issueCost,
+  lineAmount,
+} from "./return-values";
 import { PrismaClient, Prisma } from "../generated/prisma";
-import { scryptSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import {
+  newPassword as password,
+  hashPassword,
+  isLegacy,
+  checkCredential,
+} from "./auth";
 import { z } from "zod";
 import {
   id,
@@ -20,11 +34,20 @@ import {
   paymentSchema,
 } from "./validation";
 import { reverseFinancialEntry } from "./financial-corrections";
+const shadeFields = {
+  colour: z.string().trim().max(80).default(""),
+  shadeCode: z.string().trim().max(40).default(""),
+  swatch: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .or(z.literal(""))
+    .default(""),
+};
 type Tx = Prisma.TransactionClient;
 export type Row = Record<string, any>;
 export const billingSchema = z.object({
   printerName: z.string().max(512).default(""),
-  paperSize: z.enum(["A4", "A5", "58", "80"]).default("A5"),
+  paperSize: z.enum(["A4", "A5", "58", "80"]).default("A4"),
   autoPrint: z.enum(["true", "false"]).default("false"),
   printCopies: z.coerce.number().int().min(1).max(5).default(1),
 });
@@ -37,19 +60,6 @@ const imageData = z
       /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
     "Choose a PNG, JPEG or WebP image",
   );
-const password = z
-  .string()
-  .min(10, "Use a password of at least 10 characters")
-  .max(128);
-const hash = (value: string) => {
-  const salt = randomBytes(16).toString("hex");
-  return `${salt}:${scryptSync(value, salt, 64).toString("hex")}`;
-};
-const verify = (value: string, stored: string) => {
-  const [salt, key] = stored.split(":");
-  const actual = scryptSync(value, salt, 64);
-  return timingSafeEqual(actual, Buffer.from(key, "hex"));
-};
 const permissions: Record<string, string[]> = {
   Admin: ["*"],
   Manager: [
@@ -109,7 +119,6 @@ const purchasesInclude = {
 
 export class StoreService {
   user: Row | null = null;
-  private failures = new Map<string, { count: number; until: number }>();
   constructor(public db: PrismaClient) {}
   need(action: string) {
     assert(this.user, "Please sign in");
@@ -158,6 +167,7 @@ export class StoreService {
     };
   }
   async setup(data: unknown) {
+    assert((await this.db.user.count()) === 0, "Setup is already complete");
     const p = z
       .object({
         name: text,
@@ -170,8 +180,9 @@ export class StoreService {
           .default("PKR"),
       })
       .parse(data);
-    assert((await this.db.user.count()) === 0, "Setup is already complete");
+    const passwordHash = await hashPassword(p.password);
     await this.transaction(async (tx) => {
+      assert((await tx.user.count()) === 0, "Setup is already complete");
       for (const [name, actions] of Object.entries(permissions))
         await tx.role.create({
           data: {
@@ -186,16 +197,16 @@ export class StoreService {
         data: {
           name: p.name,
           username: p.username.toLowerCase(),
-          passwordHash: hash(p.password),
+          passwordHash,
           roleId: role.id,
         },
       });
       for (const [key, value] of Object.entries({
         shopName: p.shopName,
         currency: p.currency,
-        address: "Shuja Adda, Swabi",
-        paperSize: "A5",
-        phone: "",
+        address: "Shewa Adda Mardan Swabi Road",
+        paperSize: "A4",
+        phone: "03146853300",
         logo: "",
         receiptFooter: "Thank you for your business.",
         allowNegativeStock: "false",
@@ -222,32 +233,106 @@ export class StoreService {
     });
     return true;
   }
+  private privacy?: { token: string; expires: number; userId: number };
+  lockPrivacy() {
+    this.privacy = undefined;
+  }
+  requirePrivacy(token: unknown) {
+    assert(
+      this.user?.role === "Admin" &&
+        this.privacy &&
+        this.privacy.userId === this.user.id &&
+        this.privacy.token === token &&
+        Date.now() < this.privacy.expires,
+      "Unlock Privacy Account with your admin password.",
+    );
+  }
+  async confirmAdmin(value: unknown) {
+    this.need("users");
+    assert(
+      this.user?.role === "Admin",
+      "Only administrators can confirm this action.",
+    );
+    const secret = z
+      .string()
+      .min(1, "Enter your current admin password.")
+      .max(128)
+      .parse(value);
+    const user = await this.db.user.findUnique({
+      where: { id: this.user.id },
+      include: { role: true },
+    });
+    assert(user?.active && user.role.name === "Admin", "Please sign in again.");
+    await checkCredential(
+      this.db,
+      "admin:" + user.id,
+      secret,
+      user,
+      "Incorrect admin password.",
+    );
+    return user.id;
+  }
+  async changePassword(data: unknown) {
+    const p = z
+      .object({ currentPassword: z.string().max(128), newPassword: password })
+      .parse(data);
+    const userId = await this.confirmAdmin(p.currentPassword);
+    assert(p.newPassword !== p.currentPassword, "Choose a different password.");
+    const passwordHash = await hashPassword(p.newPassword);
+    await this.transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { passwordHash } });
+      await this.audit(tx, "PASSWORD_CHANGED", String(userId));
+    });
+    this.endSession();
+    return true;
+  }
+  endSession() {
+    this.user = null;
+    this.lockPrivacy();
+  }
+  async unlockPrivacy(data: unknown) {
+    this.need("profit");
+    assert(
+      this.user?.role === "Admin",
+      "Only administrators can unlock Privacy Account.",
+    );
+    this.lockPrivacy();
+    const userId = await this.confirmAdmin(
+      z.object({ password: z.string() }).parse(data).password,
+    );
+    const token = randomBytes(32).toString("hex");
+    const expires = Date.now() + 120000;
+    this.privacy = { token, expires, userId };
+    return { token, expires };
+  }
   async login(data: unknown, cashierOnly = false) {
+    this.lockPrivacy();
     const p = z
       .object({ username: text, password: z.string().max(128) })
       .parse(data);
     const key = p.username.toLowerCase();
-    const fail = this.failures.get(key);
-    assert(
-      !fail || fail.count < 5 || Date.now() > fail.until,
-      "Too many attempts. Try again in 30 seconds.",
-    );
     const user = await this.db.user.findUnique({
       where: { username: key },
       include: { role: { include: { permissions: true } } },
     });
-    if (!user?.active || !verify(p.password, user.passwordHash)) {
-      this.failures.set(key, {
-        count: (fail?.count || 0) + 1,
-        until: Date.now() + 30000,
-      });
-      throw new Error("Invalid username or password");
-    }
+    await checkCredential(
+      this.db,
+      "login:" + (user?.id ?? "unknown"),
+      p.password,
+      user,
+      "Invalid username or password",
+    );
+    assert(user?.active, "Invalid username or password");
     assert(
       !cashierOnly || user.role.name === "Cashier",
       "Sign in with a cashier account in this window.",
     );
-    this.failures.delete(key);
+    if (isLegacy(user.passwordHash)) {
+      await this.db.user.update({
+        where: { id: user.id },
+        data: { passwordHash: await hashPassword(p.password) },
+      });
+    }
     this.user = {
       id: user.id,
       name: user.name,
@@ -259,12 +344,26 @@ export class StoreService {
           ? [...permissions.Cashier]
           : user.role.permissions.map((p) => p.action),
     };
-    await this.audit(this.db, "LOGIN", String(user.id));
+    try {
+      await this.audit(this.db, "LOGIN", String(user.id));
+    } catch (e) {
+      this.endSession();
+      throw e;
+    }
     return this.user;
   }
   async logout() {
-    if (this.user) await this.audit(this.db, "LOGOUT", String(this.user.id));
-    this.user = null;
+    const previous = this.user;
+    this.endSession();
+    if (previous)
+      await this.db.auditLog.create({
+        data: {
+          userId: previous.id,
+          action: "LOGOUT",
+          reference: String(previous.id),
+          detail: "{}",
+        },
+      });
     return true;
   }
   async move(
@@ -275,12 +374,17 @@ export class StoreService {
     type: string,
     reference: string,
     reason = "",
+    exactCost?: number,
   ) {
     assert(
       Number.isSafeInteger(delta) && delta !== 0,
       "Quantity must be nonzero",
     );
-    const balance = await tx.stockBalance.findUnique({ where: { variantId } });
+    const variant = await tx.productVariant.findUniqueOrThrow({
+      where: { id: variantId },
+      include: { stock: true },
+    });
+    const balance = variant.stock;
     const next = (balance?.quantity || 0) + delta;
     const allow =
       (await tx.setting.findUnique({ where: { key: "allowNegativeStock" } }))
@@ -289,15 +393,38 @@ export class StoreService {
       next >= 0 || (allow && this.can("inventory")),
       "Insufficient stock. The transaction was not saved.",
     );
+    const totalCost =
+      exactCost ??
+      (delta < 0 ? issueCost(variant, -delta) : lineTotal(cost, delta));
+    // Store the difference from rounded unit cost, so all issues combined
+    // consume exactly the amount originally received.
+    let remainder = 0;
+    if (next > 0) {
+      const value =
+        (balance?.quantity ?? 0) < 0
+          ? prorate(totalCost, next, delta)
+          : stockValue(variant) + Math.sign(delta) * totalCost;
+      const unit =
+        delta < 0 && type !== "PURCHASE_RETURN"
+          ? variant.cost
+          : prorate(value, 1000, next);
+      if (unit !== variant.cost)
+        await tx.productVariant.update({
+          where: { id: variantId },
+          data: { cost: unit },
+        });
+      remainder = value - lineAmount(unit, next);
+    }
     await tx.stockBalance.upsert({
       where: { variantId },
-      create: { variantId, quantity: next },
-      update: { quantity: next },
+      create: { variantId, quantity: next, remainder },
+      update: { quantity: next, remainder },
     });
     await tx.stockMovement.create({
       data: {
         variantId,
         quantity: delta,
+        totalCost,
         cost,
         type,
         reference,
@@ -329,52 +456,100 @@ export class StoreService {
     child.transaction = async (work) => work(tx);
     return child;
   }
-  private async createPurchaseProduct(values: Row): Promise<{ id: number }> {
+  private async createPurchaseProduct(
+    values: Row,
+  ): Promise<{ id: number; lines: Row[] }> {
     this.need("purchase");
     const entry = z
       .object({
         categoryId: id,
         name: text,
         brandName: z.string().trim().max(250).default(""),
-        packageSize: text,
-        unitId: id,
-        capacity: quantity,
-        quantity,
-        cost: amount,
-        retail: amount,
-        wholesale: amount.optional(),
+        ...shadeFields,
       })
       .parse(values);
+    const packs = z
+      .array(
+        z.object({
+          packageSize: text,
+          unitId: id,
+          capacity: quantity,
+          quantity,
+          cost: amount,
+          retail: amount,
+          wholesale: amount.optional(),
+        }),
+      )
+      .min(1)
+      .max(12)
+      .parse(values.packs ?? [values]);
+    assert(
+      new Set(packs.map((p) => normal(p.packageSize))).size === packs.length,
+      "Enter each size only once.",
+    );
     return this.transaction(async (tx) => {
       const store = this.withinTransaction(tx);
-      const {
-        categoryId,
-        name,
-        brandName,
-        packageSize,
-        unitId,
-        capacity,
-        cost,
-        retail,
-        wholesale,
-      } = entry;
-      const product = await store.saveMaster({
-        entity: "product",
-        values: { categoryId, name, brandName },
-      });
-      // Only receiving the purchase posts stock, including for pending orders.
-      return store.saveMaster({
-        entity: "variant",
-        values: {
-          productId: product.id,
-          packageSize,
-          unitId,
-          capacity,
-          cost,
-          retail,
-          wholesale: wholesale ?? retail,
-        },
-      });
+      const matches = (
+        await tx.product.findMany({
+          where: { categoryId: entry.categoryId },
+          include: { brand: true, variants: true },
+        })
+      ).filter(
+        (p) =>
+          normal(p.name) === normal(entry.name) &&
+          normal(p.brand?.name) === normal(entry.brandName) &&
+          sameShade(p, entry),
+      );
+      assert(
+        matches.length <= 1,
+        "Multiple matches. Select the existing pack in the purchase.",
+      );
+      const prior = matches[0];
+      if (prior) {
+        assert(prior.active, "Activate this product in Products first.");
+        assert(
+          normal(prior.colour) === normal(entry.colour) &&
+            normal(prior.shadeCode) === normal(entry.shadeCode),
+          "This shade is already listed as " +
+            productName(prior) +
+            ". Use the same details or edit it in Products.",
+        );
+      }
+      const productId =
+        prior?.id ??
+        (await store.saveMaster({ entity: "product", values: entry })).id;
+      const lines: Row[] = [];
+      for (const pack of packs) {
+        const existing = prior?.variants.find(
+          (v) => normal(v.packageSize) === normal(pack.packageSize),
+        );
+        if (existing) {
+          assert(
+            existing.active &&
+              existing.capacity === q(pack.capacity) &&
+              existing.unitId === pack.unitId &&
+              existing.retail === m(pack.retail) &&
+              (pack.wholesale === undefined ||
+                existing.wholesale === m(pack.wholesale)),
+            pack.packageSize +
+              " already exists with different settings. Choose the existing pack or edit it in Products.",
+          );
+        }
+        const variantId =
+          existing?.id ??
+          (
+            await store.saveMaster({
+              entity: "variant",
+              values: {
+                ...pack,
+                productId,
+                wholesale: pack.wholesale ?? pack.retail,
+              },
+            })
+          ).id;
+        lines.push({ variantId, quantity: pack.quantity, price: pack.cost });
+      }
+      return { id: lines[0].variantId, lines };
     });
   }
   async saveMaster(data: unknown) {
@@ -483,6 +658,7 @@ export class StoreService {
         parsed = z
           .object({
             name: text,
+            ...shadeFields,
             sku: text.optional(),
             brandId: id.nullable().optional(),
             brandName: z.string().trim().max(250).optional(),
@@ -520,7 +696,7 @@ export class StoreService {
         parsed.price = m(parsed.price);
         break;
       case "user":
-        this.need("users");
+        await this.confirmAdmin(values.adminPassword);
         parsed = z
           .object({
             name: text,
@@ -531,7 +707,8 @@ export class StoreService {
           })
           .parse(values);
         parsed.username = parsed.username.toLowerCase();
-        if (parsed.password) parsed.passwordHash = hash(parsed.password);
+        if (parsed.password)
+          parsed.passwordHash = await hashPassword(parsed.password);
         delete parsed.password;
         assert(recordId || parsed.passwordHash, "A password is required");
         break;
@@ -539,6 +716,13 @@ export class StoreService {
         throw new Error("Unknown entity");
     }
     return this.transaction(async (tx) => {
+      if (entity === "category" || entity === "brand") {
+        const rows = entity === "category"
+          ? await tx.category.findMany({ select: { id: true, name: true } })
+          : await tx.brand.findMany({ select: { id: true, name: true } });
+        assert(!rows.some(r => r.id !== recordId && normal(r.name) === normal(parsed.name)),
+          "This " + entity + " already exists. Use the existing record.");
+      }
       if (entity === "customer" && !this.can("catalog")) {
         const old = recordId
           ? await tx.customer.findUniqueOrThrow({ where: { id: recordId } })
@@ -553,7 +737,10 @@ export class StoreService {
         (entity === "product" || entity === "supplier") &&
         parsed.brandName !== undefined
       ) {
-        const name = parsed.brandName;
+        const name =
+          (await tx.brand.findMany()).find(
+            (b) => normal(b.name) === normal(parsed.brandName),
+          )?.name ?? parsed.brandName;
         delete parsed.brandName;
         parsed.brandId = name
           ? (
@@ -564,6 +751,36 @@ export class StoreService {
               })
             ).id
           : null;
+      }
+      if (entity === "product") {
+        const similar = await tx.product.findMany({
+          where: {
+            categoryId: parsed.categoryId ?? null,
+            brandId: parsed.brandId ?? null,
+          },
+        });
+        assert(
+          !similar.some(
+            (p) =>
+              p.id !== recordId &&
+              normal(p.name) === normal(parsed.name) &&
+              sameShade(p, parsed),
+          ),
+          "This product and shade already exist. Add a pack to the existing product.",
+        );
+      }
+      if (entity === "variant") {
+        const siblings = await tx.productVariant.findMany({
+          where: { productId: parsed.productId },
+        });
+        assert(
+          !siblings.some(
+            (v) =>
+              v.id !== recordId &&
+              normal(v.packageSize) === normal(parsed.packageSize),
+          ),
+          "This pack already exists for the product. Select it or edit its details.",
+        );
       }
       const model = entity === "variant" ? "productVariant" : entity;
       const delegate = (tx as any)[model];
@@ -579,21 +796,29 @@ export class StoreService {
           "Opening balances cannot be changed after creation. Record a payment or adjustment.",
         );
       }
-      if (entity === "user" && recordId === this.user!.id)
+      if (entity === "user") {
+        const cashier = await tx.role.findUniqueOrThrow({
+          where: { name: "Cashier" },
+        });
         assert(
-          parsed.active &&
-            parsed.roleId ===
+          parsed.roleId === cashier.id &&
+            (!recordId ||
               (await tx.user.findUniqueOrThrow({ where: { id: recordId } }))
-                .roleId,
-          "You cannot disable or change your own role",
+                .roleId === cashier.id),
+          "Only cashier accounts can be managed here.",
         );
+        if (recordId && parsed.passwordHash)
+          await tx.authLimit.deleteMany({
+            where: { scope: "login:" + recordId },
+          });
+      }
       let openingStock = 0;
       if (entity === "variant") {
         const product = await tx.product.findUniqueOrThrow({
           where: { id: parsed.productId },
           select: { category: { select: { name: true } } },
         });
-        const sizes = categorySizes(product.category?.name);
+        const sizes = fixedSizes(product.category?.name);
         if (sizes.length) {
           const size = sizes.find(
             (label) => label.toLowerCase() === parsed.packageSize.toLowerCase(),
@@ -608,6 +833,21 @@ export class StoreService {
                 existing?.packageSize === parsed.packageSize,
               "Choose a package size from " + sizes.join(", "),
             );
+          }
+        }
+        if (recordId) {
+          const before = await tx.productVariant.findUniqueOrThrow({
+            where: { id: recordId },
+            include: { stock: true },
+          });
+          assert(before.productId === parsed.productId,
+            "A pack cannot be moved to another product. Add a new pack instead.");
+          assert(!parsed.openingStock, "Use Stock Adjustments to change existing stock.");
+          if (before.stock?.quantity) {
+            assert(before.cost === parsed.cost,
+              "Stock cost is calculated from purchases. Reopen this pack to see its current cost.");
+            assert(before.unitId === parsed.unitId && before.capacity === parsed.capacity,
+              "A stocked pack cannot change units or capacity. Add a new pack instead.");
           }
         }
         openingStock = parsed.openingStock;
@@ -680,10 +920,11 @@ export class StoreService {
         (p.mode === "Wholesale" ? v.wholesale : v.retail);
       items.push({
         variantId: v.id,
-        description: `${v.product.name} · ${v.packageSize}`,
+        description: `${productName(v.product)} · ${v.packageSize}`,
         quantity: q(line.quantity),
         price,
         cost: v.cost,
+        totalCost: issueCost(v, q(line.quantity)),
         total: lineTotal(price, q(line.quantity)),
       });
     }
@@ -704,7 +945,7 @@ export class StoreService {
       discount = m(p.discount),
       total = subtotal - discount,
       paid = m(p.payment.amount),
-      cogs = items.reduce((s, i) => s + lineTotal(i.cost, i.quantity), 0);
+      cogs = sum(items, "totalCost");
     assert(
       total >= 0 && paid <= total,
       "Discount or payment exceeds the sale total",
@@ -720,9 +961,14 @@ export class StoreService {
         "This sale exceeds the customer credit limit",
       );
     }
+    // Keep legacy invoice references intact. Include hidden and returned sales.
+    const [sequence] = await tx.$queryRaw<{last:bigint}[]>`
+      SELECT COALESCE(MAX(CAST(number AS INTEGER)), 0) AS last FROM sales
+      WHERE number <> '' AND number NOT GLOB '*[^0-9]*'
+    `;
     const sale = await tx.sale.create({
       data: {
-        number: ref("INV"),
+        number: (BigInt(sequence.last) + 1n).toString().padStart(2, "0"),
         customerId: customer?.id,
         mode: p.mode,
         subtotal,
@@ -741,6 +987,8 @@ export class StoreService {
         i.cost,
         "SALE",
         sale.number,
+        "",
+        i.totalCost,
       );
     if (paid) {
       assert(p.payment.accountId, "Choose a payment account");
@@ -771,6 +1019,7 @@ export class StoreService {
     const p = z
       .object({
         supplierId: id,
+        terms: z.enum(["Cash", "Udhaar"]).optional(),
         status: z.enum(["ORDERED", "RECEIVED"]).default("RECEIVED"),
         discount: amount.default(0),
         charges: amount.default(0),
@@ -795,7 +1044,7 @@ export class StoreService {
         assert(v.active && v.product.active, "A selected product is inactive");
         items.push({
           variantId: v.id,
-          description: `${v.product.name} · ${v.packageSize}`,
+          description: `${productName(v.product)} · ${v.packageSize}`,
           quantity: q(line.quantity),
           price: m(line.price),
           landedCost: 0,
@@ -813,16 +1062,18 @@ export class StoreService {
         p.status === "RECEIVED" || paid === 0,
         "Receive the order before recording payment",
       );
-      let allocated = 0;
+      if (p.terms) {
+        assert(p.status === "RECEIVED", "Choose payment when receiving the purchase.");
+        assert(p.terms === "Cash" ? paid === total : paid < total,
+          "Cash requires full payment. Udhaar requires a remaining supplier balance.");
+      }
+      const shares = invoiceLineValues(
+        items.map((i, id) => ({ id, total: i.total, quantity: i.quantity })),
+        total,
+        subtotal,
+      );
       items.forEach((i, index) => {
-        const share =
-          index === items.length - 1
-            ? total - allocated
-            : Math.round(
-                total * (subtotal ? i.total / subtotal : 1 / items.length),
-              );
-        allocated += share;
-        i.landedCost = Math.round((share * 1000) / i.quantity);
+        i.landedCost = Math.round((shares.get(index)! * 1000) / i.quantity);
       });
       const row = await tx.purchase.create({
         data: {
@@ -837,9 +1088,9 @@ export class StoreService {
           receivedAt: p.status === "RECEIVED" ? new Date() : null,
           items: { create: items as any },
         },
+        include: { items: true },
       });
-      if (p.status === "RECEIVED")
-        await this.receiveItems(tx, row.number, items);
+      if (p.status === "RECEIVED") await this.receiveItems(tx, row);
       if (paid) {
         assert(p.payment.accountId, "Choose a payment account");
         await tx.purchasePayment.create({
@@ -869,29 +1120,23 @@ export class StoreService {
       return { id: row.id, number: row.number };
     });
   }
-  async receiveItems(tx: Tx, reference: string, items: Row[]) {
-    for (const i of items) {
-      const old = await tx.productVariant.findUniqueOrThrow({
-        where: { id: i.variantId },
-        include: { stock: true },
-      });
-      const oldQty = Math.max(0, old.stock?.quantity || 0);
-      const cost = Math.round(
-        (oldQty * old.cost + i.quantity * i.landedCost) / (oldQty + i.quantity),
-      );
+  async receiveItems(tx: Tx, purchase: Row) {
+    const shares = invoiceLineValues(
+      purchase.items,
+      purchase.total,
+      purchase.subtotal,
+    );
+    for (const i of purchase.items)
       await this.move(
         tx,
         i.variantId,
         i.quantity,
         i.landedCost,
         "PURCHASE",
-        reference,
+        purchase.number,
+        "",
+        shares.get(i.id)!,
       );
-      await tx.productVariant.update({
-        where: { id: i.variantId },
-        data: { cost },
-      });
-    }
   }
   async receive(data: unknown) {
     this.need("purchase");
@@ -902,7 +1147,7 @@ export class StoreService {
         include: { items: true },
       });
       assert(row.status === "ORDERED", "This order has already been received");
-      await this.receiveItems(tx, row.number, row.items);
+      await this.receiveItems(tx, row);
       await tx.purchase.update({
         where: { id: p.id },
         data: { status: "RECEIVED", receivedAt: new Date() },
@@ -1123,7 +1368,7 @@ export class StoreService {
     return this.transaction(async (tx) => {
       const v = await tx.productVariant.findUniqueOrThrow({
         where: { id: p.variantId },
-        include: { unit: true },
+        include: { unit: true, stock: true },
       });
       const reference = ref("ADJ");
       const delta = q(p.quantity);
@@ -1156,29 +1401,18 @@ export class StoreService {
           ) <= 1,
           "Input and output capacities must match",
         );
-        const targetCost = Math.round((v.cost * v.capacity) / target.capacity);
-        const existing = Math.max(0, target.stock?.quantity || 0),
-          out = q(p.targetQuantity);
-        const transferredCost = lineTotal(v.cost, -delta);
-        const unitCost = Math.round((transferredCost * 1000) / out);
+        const out = q(p.targetQuantity);
+        const transferredCost = issueCost(v, -delta);
         await this.move(
           tx,
           target.id,
           out,
-          unitCost,
+          Math.round((transferredCost * 1000) / out),
           "CONVERSION",
           reference,
           p.reason,
+          transferredCost,
         );
-        await tx.productVariant.update({
-          where: { id: target.id },
-          data: {
-            cost: Math.round(
-              (existing * target.cost + out * unitCost) / (existing + out),
-            ),
-          },
-        });
-        void targetCost;
       }
       await tx.stockAdjustment.create({
         data: { reference, reason: p.reason, userId: this.user!.id },
@@ -1250,7 +1484,9 @@ export class StoreService {
         where: { id: p.recipeId },
         include: {
           color: true,
-          materials: { include: { variant: { include: { product: true } } } },
+          materials: {
+            include: { variant: { include: { product: true, stock: true } } },
+          },
         },
       });
       const reference = ref("MIX");
@@ -1261,7 +1497,8 @@ export class StoreService {
         cost: i.variant.cost,
       }));
       const cost = materials.reduce(
-          (s, i) => s + lineTotal(i.cost, i.quantity),
+          (s, i, index) =>
+            s + issueCost(recipe.materials[index].variant, i.quantity),
           0,
         ),
         output = q(p.actualOutput),
@@ -1312,9 +1549,49 @@ export class StoreService {
         unitCost,
         "MIX_OUTPUT",
         reference,
+        "",
+        cost,
       );
       await this.audit(tx, "COMPLETE_BATCH", reference, { cost, output });
       return row;
+    });
+  }
+  private async deleteCatalogItem(data: unknown) {
+    this.need("catalog");
+    assert(this.user?.role === "Admin", "Only an administrator can delete catalog items.");
+    const { entity, id: itemId, name } = z.object({
+      entity: z.enum(["category", "product"]), id, name: text,
+    }).parse(data);
+    return this.transaction(async (tx) => {
+      const where = { id: itemId, name };
+      if (entity === "category") {
+        const category = await tx.category.findFirst({
+          where, select: { _count: { select: { products: true } } },
+        });
+        assert(category, "Category changed. Refresh Categories.");
+        assert(!category._count.products, "Move all products to another category before deleting this one.");
+        await tx.category.delete({ where: { id: itemId } });
+      } else {
+        const product = await tx.product.findFirst({
+          where, select: { variants: { select: {
+            stock: true, _count: true, outputBatch: { select: { id: true } },
+          } } },
+        });
+        assert(product, "Product changed. Refresh Products.");
+        for (const pack of product.variants) {
+          assert(!pack.stock?.quantity && !pack.stock?.remainder, "This product still has stock. Check Inventory before deleting it.");
+          const { barcodes, ...links } = pack._count;
+          assert(!pack.outputBatch && !Object.values(links).some(Boolean),
+            "This product has linked records. To archive it, choose Edit and uncheck Active product.");
+        }
+        const productId = itemId;
+        await tx.stockBalance.deleteMany({ where: { variant: { productId } } });
+        await tx.barcode.deleteMany({ where: { variant: { productId } } });
+        await tx.productVariant.deleteMany({ where: { productId } });
+        await tx.product.delete({ where: { id: itemId } });
+      }
+      await this.audit(tx, entity === "category" ? "DELETE_CATEGORY" : "DELETE_PRODUCT", name, { id: itemId });
+      return true;
     });
   }
   private async changeSaleHistory(data: unknown, remove: boolean) {
@@ -1388,12 +1665,10 @@ export class StoreService {
           p.expectedReturns === invoice.returns.length,
         "Invoice updated. Reopen the return to check the remaining quantities.",
       );
-      const credits = isSale
-        ? returnValues(
-            invoice,
-            new Map(p.items.map((i) => [i.itemId, q(i.quantity)])),
-          )
-        : null;
+      const credits = returnValues(
+        invoice,
+        new Map(p.items.map((i) => [i.itemId, q(i.quantity)])),
+      );
       const items: Row[] = [];
       let total = 0,
         cogs = 0;
@@ -1406,29 +1681,30 @@ export class StoreService {
           qty + returned <= original.quantity,
           "Return quantity exceeds the remaining original quantity",
         );
-        const netLine = isSale
-          ? 0
-          : Math.round((original.landedCost * original.quantity) / 1000);
-        const value = credits
-          ? credits.get(original.id)!
-          : qty + returned === original.quantity
-            ? netLine - sum(original.returnItems, "total")
-            : Math.round((netLine * qty) / original.quantity);
-        let cost = lineTotal(isSale ? original.cost : original.landedCost, qty);
-        if (!isSale) {
+        const value = credits.get(original.id)!;
+        let cost: number;
+        if (isSale) {
+          const originalCost =
+            original.totalCost ?? lineTotal(original.cost, original.quantity);
+          cost = Math.max(
+            0,
+            prorate(originalCost, returned + qty, original.quantity) -
+              sum(original.returnItems, "cost"),
+          );
+        } else {
           const v = await tx.productVariant.findUniqueOrThrow({
             where: { id: original.variantId },
             include: { stock: true },
           });
-          const stock = v.stock?.quantity || 0,
-            remaining = stock - qty;
-          assert(remaining >= 0, "Insufficient stock for purchase return");
-          const remainingValue = stock * v.cost - qty * original.landedCost;
-          const nextCost =
-            remaining > 0 && remainingValue >= 0
-              ? Math.round(remainingValue / remaining)
-              : v.cost;
-          cost = lineTotal(v.cost, stock) - lineTotal(nextCost, remaining);
+          const stock = v.stock?.quantity || 0;
+          assert(stock >= qty, "Insufficient stock for purchase return");
+          const carryingValue = stockValue(v);
+          cost =
+            stock === qty
+              ? carryingValue
+              : value > carryingValue
+                ? issueCost(v, qty)
+                : value;
         }
         total += value;
         cogs += cost;
@@ -1439,20 +1715,6 @@ export class StoreService {
           cost,
           damaged: line.damaged,
         });
-      }
-      const allFinal = invoice.items.every(
-        (i: Row) =>
-          sum(i.returnItems, "quantity") +
-            p.items
-              .filter((x) => x.itemId === i.id)
-              .reduce((s, x) => s + q(x.quantity), 0) ===
-          i.quantity,
-      );
-      if (allFinal && !isSale) {
-        const difference =
-          invoice.total - sum(invoice.returns, "total") - total;
-        items[items.length - 1].total += difference;
-        total += difference;
       }
       const net = invoice.total - sum(invoice.returns, "total"),
         netPaid =
@@ -1481,33 +1743,6 @@ export class StoreService {
         const original = invoice.items.find(
           (i: Row) => i.id === (isSale ? item.saleItemId : item.purchaseItemId),
         );
-        const variant = await tx.productVariant.findUniqueOrThrow({
-          where: { id: original.variantId },
-          include: { stock: true },
-        });
-        if (!isSale) {
-          const remaining = (variant.stock?.quantity || 0) - item.quantity;
-          const remainingValue =
-            (variant.stock?.quantity || 0) * variant.cost -
-            item.quantity * original.landedCost;
-          if (remaining > 0 && remainingValue >= 0)
-            await tx.productVariant.update({
-              where: { id: variant.id },
-              data: { cost: Math.round(remainingValue / remaining) },
-            });
-        }
-        if (isSale && !item.damaged) {
-          const oldQty = Math.max(0, variant.stock?.quantity || 0);
-          await tx.productVariant.update({
-            where: { id: variant.id },
-            data: {
-              cost: Math.round(
-                (oldQty * variant.cost + item.quantity * original.cost) /
-                  (oldQty + item.quantity),
-              ),
-            },
-          });
-        }
         await this.move(
           tx,
           original.variantId,
@@ -1516,6 +1751,7 @@ export class StoreService {
           isSale ? "SALE_RETURN" : "PURCHASE_RETURN",
           number,
           p.reason,
+          item.cost,
         );
         if (isSale && item.damaged)
           await this.move(
@@ -1526,6 +1762,7 @@ export class StoreService {
             "DAMAGE",
             number,
             p.reason,
+            item.cost,
           );
       }
       await this.cash(
@@ -1703,6 +1940,9 @@ export class StoreService {
             product: {
               select: {
                 name: true,
+                colour: true,
+                shadeCode: true,
+                swatch: true,
                 active: true,
                 image: true,
                 categoryId: true,
@@ -1733,7 +1973,11 @@ export class StoreService {
         autoPrint: settings.autoPrint,
       },
       categories: orderedCategories(categories),
-      variants: variants.map((v) => ({ ...v, cost: 0 })),
+      variants: variants.map((v) => ({
+        ...v,
+        cost: 0,
+        stock: v.stock && { ...v.stock, remainder: 0 },
+      })),
       customers: customers.map((c) => ({
         ...c,
         phone: c.phone ? "…" + c.phone.slice(-4) + " · #" + c.id : "",
@@ -1765,6 +2009,10 @@ export class StoreService {
     };
   }
   async snapshot() {
+    // Keep invoices, payments and stock on the same database revision across windows.
+    return this.transaction(tx => this.withinTransaction(tx).readSnapshot());
+  }
+  private async readSnapshot() {
     assert(this.user, "Please sign in");
     if (this.user.role === "Cashier") return this.cashierSnapshot();
     const midnight = new Date();
@@ -1934,12 +2182,14 @@ export class StoreService {
     if (!this.can("profit")) {
       for (const v of variants) {
         v.cost = 0;
+        if (v.stock) v.stock.remainder = 0;
         v.outputBatch = null;
       }
       for (const s of sales) {
         s.cogs = 0;
         for (const i of s.items) {
           i.cost = 0;
+          i.totalCost = 0;
           for (const r of i.returnItems) r.cost = 0;
         }
         for (const r of s.returns) r.cogs = 0;
@@ -1981,6 +2231,12 @@ export class StoreService {
   }
   async execute(action: string, payload: unknown) {
     switch (action) {
+      case "changePassword":
+        return this.changePassword(payload);
+      case "unlockPrivacy":
+        return this.unlockPrivacy(payload);
+      case "lockPrivacy":
+        return this.lockPrivacy();
       case "status":
         return this.status();
       case "setup":
@@ -2009,6 +2265,8 @@ export class StoreService {
         return this.recipe(payload);
       case "batch":
         return this.batch(payload);
+      case "deleteCatalogItem":
+        return this.deleteCatalogItem(payload);
       case "deleteSale":
       case "restoreSale":
         return this.changeSaleHistory(payload, action === "deleteSale");

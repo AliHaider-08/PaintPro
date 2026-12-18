@@ -1,6 +1,6 @@
 // All amounts are minor currency units. Quantities are thousandths of a pack.
 type Line = { id: number; total: number; quantity: number };
-function prorate(amount: number, part: number, whole: number) {
+export function prorate(amount: number, part: number, whole: number) {
   if (!whole) return 0;
   return Number(
     (BigInt(amount) * BigInt(part) + BigInt(Math.floor(whole / 2))) /
@@ -8,13 +8,19 @@ function prorate(amount: number, part: number, whole: number) {
   );
 }
 // Round cumulative totals so splitting a return never creates extra credit.
-export function saleLineValues(items: Line[], total: number, subtotal: number) {
+export function invoiceLineValues(
+  items: Line[],
+  total: number,
+  subtotal: number,
+) {
   let gross = 0,
     allocated = 0;
   const values = new Map<number, number>();
   for (const i of [...items].sort((a, b) => a.id - b.id)) {
     gross += i.total;
-    const next = prorate(total, gross, subtotal);
+    const next = subtotal
+      ? prorate(total, gross, subtotal)
+      : prorate(total, values.size + 1, items.length);
     values.set(i.id, next - allocated);
     allocated = next;
   }
@@ -24,7 +30,11 @@ export function returnValues(
   invoice: Record<string, any>,
   requested: Map<number, number>,
 ) {
-  const values = saleLineValues(invoice.items, invoice.total, invoice.subtotal);
+  const values = invoiceLineValues(
+    invoice.items,
+    invoice.total,
+    invoice.subtotal,
+  );
   let left = invoice.total - invoice.returns.reduce((n, r) => n + r.total, 0);
   const credits = new Map<number, number>();
   let full = true,
@@ -44,4 +54,27 @@ export function returnValues(
   // Older invoices can have a different discount allocation.
   if (full && last && left > 0) credits.set(last, credits.get(last)! + left);
   return credits;
+}
+
+// Keep quantities in thousandths and amounts in paisa through rounding.
+export function lineAmount(price: number, quantity: number) {
+  const numerator = BigInt(price) * BigInt(quantity) + 500n;
+  return Number((numerator - (numerator < 0 ? 999n : 0n)) / 1000n);
+}
+export function previewAmount(price: number, units: number) {
+  return Number.isFinite(price) && Number.isFinite(units)
+    ? lineAmount(Math.round(price), Math.round(units * 1000))
+    : 0;
+}
+export function stockValue(v: {
+  cost: number;
+  stock?: { quantity: number; remainder?: number } | null;
+}) {
+  return lineAmount(v.cost, v.stock?.quantity || 0) + (v.stock?.remainder || 0);
+}
+export function issueCost(v: Parameters<typeof stockValue>[0], units: number) {
+  const onHand = v.stock?.quantity || 0;
+  return onHand > 0 && units <= onHand
+    ? prorate(stockValue(v), units, onHand)
+    : lineAmount(v.cost, units) + (v.stock?.remainder || 0);
 }

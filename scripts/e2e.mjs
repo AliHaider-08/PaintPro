@@ -210,7 +210,23 @@ try {
   await modal.getByRole("option", { name: /QA Interior Paint/ }).click();
   await modal.getByLabel("Quantity", { exact: true }).fill("10");
   await modal.getByLabel("Unit cost", { exact: true }).fill("90");
-  await modal.getByLabel("Amount paid", { exact: true }).fill("500");
+  const receivePurchase = modal.getByRole("button", {name:"Receive purchase"});
+  assert(await receivePurchase.isDisabled());
+  await modal.getByRole("button",{name:"Cash",exact:true}).click();
+  const amountPaid = modal.getByLabel("Amount paid", {exact:true});
+  assert.equal(await amountPaid.inputValue(),"900.00");
+  await modal.getByLabel("Discount",{exact:true}).fill("10");
+  assert.equal(await amountPaid.inputValue(),"890.00");
+  await modal.getByLabel("Discount",{exact:true}).fill("0");
+  await modal.getByRole("button",{name:"Udhaar",exact:true}).click();
+  assert.equal(await amountPaid.inputValue(),"0");
+  assert.equal(await modal.getByLabel("Payment account").count(),0);
+  await amountPaid.fill("900");
+  assert(await receivePurchase.isDisabled());
+  await amountPaid.fill("500");
+  assert.match(await modal.locator(".purchase-balance strong").innerText(),/400\.00/);
+  await receivePurchase.scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(directory,"purchase-udhaar.png")});
   await modal.getByRole("button", { name: "Receive purchase" }).click();
   await modal.waitFor({ state: "hidden" });
   assert.equal((await bridge("snapshot")).variants[0].stock.quantity, 40000);
@@ -244,10 +260,10 @@ try {
     .filter({ hasText: "QA Interior Paint" })
     .waitFor();
   await page
-    .getByPlaceholder("Search by product name or brand…")
+    .getByPlaceholder("Search product, brand, colour or shade code…")
     .fill("interior paint");
   await page
-    .getByPlaceholder("Search by product name or brand…")
+    .getByPlaceholder("Search product, brand, colour or shade code…")
     .press("Enter");
   await page
     .locator(".cart")
@@ -283,13 +299,16 @@ try {
     .fill("50");
   await page.getByRole("button", { name: /Complete sale/ }).click();
   await page.getByRole("dialog", { name: "Invoice preview" }).waitFor();
-  assert.equal(await page.getByLabel("Invoice paper size").inputValue(), "A5");
+  assert.equal(await page.getByLabel("Invoice paper size").inputValue(), "A4");
   await page
     .frameLocator('iframe[title="Invoice"]')
     .getByText(/Partial payment/)
     .waitFor();
   const bill = page.frameLocator('iframe[title="Invoice"]');
-  await bill.getByText("Shuja Adda, Swabi").waitFor();
+  await bill.getByText("Shewa Adda Mardan Swabi Road").waitFor();
+  await bill.getByText("03146853300").waitFor();
+  await bill.getByText("Invoice No. 01").waitFor();
+  await bill.getByText("Udhaar Receipt").waitFor();
   await bill.getByText("Adnan Paint Store", { exact: true }).waitFor();
   await bill.locator(".watermark").waitFor();
   await page.screenshot({ path: path.join(directory, "invoice.png") });
@@ -324,6 +343,31 @@ try {
     path: path.join(directory, "dashboard.png"),
     fullPage: true,
   });
+  const privacyReport={ name:"Net profit",from:"2020-01-01",to:"2099-12-31" };
+  await assert.rejects(bridge("report",privacyReport),/Unlock Privacy/);
+  await assert.rejects(bridge("export",{format:"pdf",report:privacyReport}),/Unlock Privacy/);
+  await page.getByRole("button",{name:"Privacy Account"}).click();
+  const unlockAdmin=async(password)=>{
+    await page.getByLabel("Admin password").fill(password);
+    await page.getByRole("button",{name:"Unlock",exact:true}).click();
+  };
+  await unlockAdmin("incorrect");
+  await page.getByText("Incorrect admin password.").waitFor();
+  assert.equal(await page.locator(".privacy-cards").count(),0);
+  await unlockAdmin("qa-password-123");
+  for(const period of ["Weekly","Monthly","Yearly","Daily"]){
+    await page.getByRole("button",{name:period,exact:true}).click();
+    await page.locator(".privacy-cards").getByText(/150.00/).waitFor();
+  }
+  await page.getByLabel("Date in period").fill("2020-02-29");
+  await page.locator(".privacy-range").filter({hasText:"2020-02-29"}).waitFor();
+  await page.getByRole("button",{name:"Today",exact:true}).click();
+  await page.locator(".privacy-cards").getByText(/150.00/).waitFor();
+  await page.screenshot({path:path.join(directory,"privacy.png")});
+  await page.getByRole("button",{name:"Lock now"}).click();
+  await page.getByRole("button",{name:"Privacy Account"}).click();
+  await page.getByLabel("Admin password").waitFor();
+  await page.keyboard.press("Escape");
   await goto("Point of Sale");
   await page.screenshot({
     path: path.join(directory, "pos.png"),
@@ -344,6 +388,8 @@ try {
   ];
   for (const name of pages) {
     await goto(name);
+    await page.locator(".topbar .pos-clock").waitFor();
+    assert.equal(await page.locator(".topbar input").count(), 0);
     if (name === "Settings") {
       const settings = page.locator(".preferences-page");
       await settings.locator(".image-upload img").waitFor();
@@ -367,10 +413,12 @@ try {
     if (name === "Reports") {
       const reports = page.locator(".reports-page");
       await reports.locator(".report-summary").waitFor();
-      assert.equal(await reports.locator("nav button").count(), 18);
+      assert.equal(await reports.locator("nav button").count(), 19);
       await reports.getByRole("button", {name:"Excel", exact:true}).waitFor();
       await reports.getByRole("button", {name:"PDF", exact:true}).waitFor();
       await page.screenshot({path:path.join(directory,"reports.png")});
+      await reports.getByRole("button",{name:"Colour-wise inventory"}).click();
+      await reports.locator(".report-summary").waitFor();
       await reports.getByRole("button", {name:"Monthly sales"}).click();
       await reports.getByLabel("From date").fill("2020-01-01");
       await reports.getByRole("button", {name:"Generate report"}).click();
@@ -390,18 +438,19 @@ try {
   });
   await bridge("export", {
     format: "pdf",
-    report: { name: "Net profit", from: "2020-01-01", to: "2099-12-31" },
+    report: {...privacyReport,privacyToken:(await bridge("unlockPrivacy",{password:"qa-password-123"})).token},
   });
   for (const format of ["A4", "58", "80", "A5"]) {
     await bridge("print", { id: 1, format, operation: "pdf" });
     await fs.rename(
-      path.join(directory, "Invoice-1.pdf"),
+      path.join(directory, "Invoice-01.pdf"),
       path.join(directory, `invoice-${format}.pdf`),
     );
     const pdf = (
       await fs.readFile(path.join(directory, `invoice-${format}.pdf`))
     ).toString("latin1");
     const media = pdf.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/);
+    if (format === "A4") assert(Math.abs(Number(media?.[2]) - (297 / 25.4) * 72) < 2);
     if (format === "A5")
       assert(Math.abs(Number(media?.[2]) - (210 / 25.4) * 72) < 2);
     assert(media, `PDF page dimensions: ${format}`);
@@ -438,6 +487,7 @@ try {
     await bridge("print", { id: 1, format, operation: "print" });
   const jobs = await app.evaluate(() => globalThis.paintproPrintJobs);
   assert.equal(jobs.length, 4);
+  assert.equal(jobs[0].pageSize, "A4");
   assert.equal(jobs[3].pageSize, "A5");
   assert.equal(jobs[1].pageSize.width, 58000);
   assert.equal(jobs[2].pageSize.width, 80000);
@@ -470,7 +520,8 @@ try {
   await cashierForm.getByLabel("Username", { exact: true }).fill("counter");
   await cashierForm
     .getByLabel("Password", { exact: true })
-    .fill("qa-cashier-123");
+    .fill("qa-cashier-12345");
+  await cashierForm.getByLabel("Your admin password").fill("qa-password-123");
   await cashierForm.getByRole("button", { name: "Save changes" }).click();
   await cashierForm.waitFor({ state: "hidden" });
   const beforeStock = (await bridge("snapshot")).variants[0].stock.quantity;
@@ -515,7 +566,7 @@ try {
   await page.getByRole("button", { name: "Hide password" }).click();
   await page.getByLabel("Remember me").check();
   await page.locator("input[name=username]").fill("counter");
-  await page.locator("input[name=password]").fill("qa-cashier-123");
+  await page.locator("input[name=password]").fill("qa-cashier-12345");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.locator(".pos-shell .pos-layout").waitFor();
   assert.deepEqual(
@@ -526,6 +577,7 @@ try {
     .locator(".sidebar")
     .getByRole("button", { name: "POS", exact: true })
     .click();
+  await assert.rejects(bridge("unlockPrivacy",{password:"qa-password-123"}));
   await page.locator(".pos-clock").waitFor();
   assert.equal(await page.locator(".global-search").count(), 0);
   await page.keyboard.press("Control+k");
@@ -542,12 +594,13 @@ try {
     values: {
       id: v.productId,
       name: "Updated Interior Paint",
+      colour:"Cream", shadeCode:"CR-001", swatch:"#fffdd0",
       categoryId: v.product.categoryId,
     },
   });
   await page
     .locator(".product-card")
-    .getByText("Updated Interior Paint")
+    .getByText(/Updated Interior Paint.*CR-001/)
     .waitFor();
   await adminCall("saveMaster", {
     entity: "customer",
@@ -574,10 +627,10 @@ try {
     fullPage: true,
   });
   await page
-    .getByPlaceholder("Search by product name or brand…")
-    .fill("interior paint");
+    .getByPlaceholder("Search product, brand, colour or shade code…")
+    .fill("CR-001");
   await page
-    .getByPlaceholder("Search by product name or brand…")
+    .getByPlaceholder("Search product, brand, colour or shade code…")
     .press("Enter");
   await page.getByRole("button", { name: "Process Sale" }).click();
   await page.getByRole("button", { name: "Udhaar / Partial" }).click();
@@ -743,7 +796,7 @@ try {
   await page.keyboard.press("Escape");
   await goto("Inventory");
   await page.screenshot({ path: path.join(directory, "inventory.png") });
-  await page.locator(".inventory-bar .pos-clock").waitFor();
+  await page.locator(".topbar .pos-clock").waitFor();
   await page.getByLabel("Search inventory").fill("Updated Interior");
   const brandFilter = page.getByLabel("Inventory brand");
   if (await brandFilter.locator("option").count() > 1) {
@@ -778,6 +831,8 @@ try {
   await page
     .getByRole("button", { name: "Restore from backup", exact: true })
     .click();
+  await page.getByLabel("Current admin password").fill("qa-password-123");
+  await page.getByRole("button",{name:"Choose backup",exact:true}).click();
   await page.locator("input[name=username]").waitFor();
   await page.locator("input[name=username]").fill("qaadmin");
   await page.locator("input[name=password]").fill("qa-password-123");
@@ -883,47 +938,79 @@ try {
     await editor.getByLabel("Brand name").inputValue(),
     "Direct brand",
   );
+  const sizeCategory=editor.getByLabel("Category",{exact:true});
+  const packField=name=>editor.getByLabel(name,{exact:true});
+  await sizeCategory.selectOption({label:"Brushes"});
+  assert.equal(await packField("2 inch capacity").inputValue(),"1");
+  assert.equal(await packField("2 inch unit").locator("option:checked").innerText(),"pc");
+  await editor.getByLabel("Product name").fill("Flat Brush");
+  await packField("2 inch quantity").fill("6");
+  await packField("2 inch purchase price").fill("120");
+  await packField("2 inch selling price").fill("150");
+  await page.locator(".toast").waitFor({state:"hidden"});
+  await page.screenshot({path:path.join(directory,"brushes.png")});
+  await editor.getByRole("button",{name:"Add size",exact:true}).click();
+  await packField("Custom 1 pack size").fill("3.5 inch");
+  await sizeCategory.selectOption({label:"Paint Remover"});
+  assert.equal(await packField("500 ml capacity").inputValue(),"0.5");
+  assert.equal(await packField("500 ml unit").locator("option:checked").innerText(),"L");
+  assert.equal(await packField("500 ml quantity").inputValue(),"");
+  assert.equal(await packField("Custom 1 pack size").count(),0);
+  await editor.getByLabel("Product name").fill("Paint Remover");
+  await packField("500 ml quantity").fill("4");
+  await packField("500 ml purchase price").fill("300");
+  await packField("500 ml selling price").fill("400");
+  await page.screenshot({path:path.join(directory,"remover.png")});
   await editor
     .getByLabel("Category", { exact: true })
     .selectOption({ label: "Paint" });
   await editor.getByLabel("Product name").fill("Direct enamel");
-  await editor.getByLabel("Pack size").selectOption("Gallon");
-  await editor.getByLabel("Capacity per pack").fill("4");
-  await editor.getByLabel("Quantity", { exact: true }).fill("5");
-  await editor.getByLabel("Purchase price").fill("80");
-  await editor.getByLabel("Selling price").fill("120");
-  await editor.getByLabel("Wholesale price").fill("100");
+  await editor.getByLabel("Colour",{exact:true}).fill("Sky Blue");
+  await editor.getByLabel("Shade code").fill("SB-103");
+  await editor.getByLabel("Gallon capacity").fill("4");
+  await editor.getByLabel("Gallon quantity").fill("5");
+  await editor.getByLabel("Gallon purchase price").fill("80");
+  await editor.getByLabel("Gallon selling price").fill("120");
+  await editor.getByLabel("Quarter quantity").fill("2");
+  await editor.getByLabel("Quarter capacity").fill("1");
+  await editor.getByLabel("Quarter purchase price").fill("20");
+  await editor.getByLabel("Quarter selling price").fill("35");
+  await editor.getByText("Wholesale prices (optional)").click();
+  await editor.getByLabel("Gallon wholesale price").fill("100");
   await editor
     .locator(".total-banner")
-    .getByText(/400\.00/)
+    .getByText(/440\.00/)
     .waitFor();
+  await editor.getByText("Wholesale prices (optional)").click();
+  await page.locator(".toast").waitFor({state:"hidden"});
   await page.screenshot({
     path: path.join(directory, "new-purchase-product.png"),
   });
   await click("Add to purchase");
   await page.locator(".purchase-product-form").waitFor({ state: "hidden" });
   assert.match(
-    await page.locator(".purchase-product input").inputValue(),
+    await page.locator(".purchase-product input").first().inputValue(),
     /Direct enamel.*Gallon/,
   );
   assert.equal(
-    await page.getByLabel("Quantity", { exact: true }).inputValue(),
+    await page.getByLabel("Quantity", { exact: true }).first().inputValue(),
     "5",
   );
-  assert.equal(await page.getByLabel("Unit cost").inputValue(), "80");
+  assert.equal(await page.getByLabel("Unit cost").first().inputValue(), "80");
   const fresh = (await bridge("snapshot")).variants.find(
-    (v) => v.product.name === "Direct enamel",
+    (v) => v.product.name === "Direct enamel" && v.packageSize==="Gallon",
   );
   assert.equal(fresh.stock?.quantity ?? 0, 0);
   assert.equal(fresh.retail, 12000);
   assert.equal(fresh.wholesale, 10000);
   assert.equal(fresh.product.category.name, "Paint");
-  await page.getByLabel("Amount paid", { exact: true }).fill("400");
+  await editor.getByRole("button",{name:"Cash",exact:true}).click();
+  assert.equal(await editor.getByLabel("Amount paid", { exact: true }).inputValue(),"440.00");
   await click("Receive purchase");
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   const directStock = async () =>
     (await bridge("snapshot")).variants.find(
-      (i) => i.product.name === "Direct enamel",
+      (i) => i.product.name === "Direct enamel" && i.packageSize==="Gallon",
     ).stock.quantity;
   assert.equal(await directStock(), 5000);
   await goto("Suppliers");
@@ -940,8 +1027,11 @@ try {
   assert.equal(await editor.getByLabel("Name", { exact: true }).inputValue(), "Direct supplier");
   await page.keyboard.press("Escape");
   await goto("Point of Sale");
-  await page.locator(".pos-search input").fill("Direct enamel");
-  await page.locator(".pos-search input").press("Enter");
+  await page.locator(".pos-search input").fill("SB-103");
+  await page.locator(".product-card").getByText(/Sky Blue.*SB-103/).first().waitFor();
+  assert.equal(await page.locator(".product-card").count(),2);
+  await page.screenshot({path:path.join(directory,"shade-pos.png")});
+  await page.locator(".product-card").filter({hasText:"Gallon"}).click();
   await page.locator(".add-pos-customer").click();
   await editor.getByLabel("Name", { exact: true }).fill("Credit customer");
   await editor.getByLabel("Credit limit").fill("500");
@@ -956,13 +1046,14 @@ try {
     .waitFor();
   await click("Close dialog");
   assert.equal(await directStock(), 4000);
+  assert.equal((await bridge("snapshot")).variants.find(v=>v.product.shadeCode==="SB-103" && v.packageSize==="Quarter").stock.quantity,2000);
   await goto("Udhaar & Loans");
   const creditRow = page
     .getByRole("row")
     .filter({ hasText: "Credit customer" });
   await creditRow.getByText("120.00", { exact: false }).first().waitFor();
   await creditRow.getByRole("button", { name: "Statement" }).click();
-  await editor.getByText(/INV-/).first().waitFor();
+  await editor.getByText((await bridge("snapshot")).sales[0].number,{exact:true}).first().waitFor();
   await page.keyboard.press("Escape");
   await goto("Point of Sale");
   await click("Return");
@@ -994,7 +1085,7 @@ try {
   await page.getByLabel("Payment status").selectOption("FullReturn");
   const returnedRow = page
     .locator(".history-list tbody tr")
-    .filter({ hasText: afterReturn.sales[0].number });
+    .filter({ has: page.getByText(afterReturn.sales[0].number, {exact:true}) });
   await returnedRow.getByRole("button", { name: "View", exact: true }).click();
   await editor.getByText(/Returned .*1 of 1/).waitFor();
   await click("Close dialog");
@@ -1018,6 +1109,25 @@ try {
   await page.screenshot({
     path: path.join(directory, "returned-invoices.png"),
   });
+  const emptyCategory = await bridge("saveMaster", {entity:"category", values:{name:"QA Disposable"}});
+  await bridge("saveMaster", {entity:"product", values:{name:"QA Unused", categoryId:emptyCategory.id}});
+  await page.reload();
+  await goto("Products");
+  await page.getByLabel("Search catalog").fill("QA Unused");
+  const removeProduct = page.getByRole("button", {name:/Delete product QA Unused/});
+  await removeProduct.click();
+  await editor.getByRole("button", {name:"Cancel"}).click();
+  await removeProduct.click();
+  await editor.getByRole("button", {name:"Delete product",exact:true}).click();
+  await removeProduct.waitFor({state:"detached"});
+  await goto("Categories");
+  const removeCategory = page.getByRole("button", {name:"Delete category QA Disposable"});
+  await removeCategory.click();
+  await editor.getByRole("button", {name:"Delete category",exact:true}).click();
+  await removeCategory.waitFor({state:"detached"});
+  const cleaned = await bridge("snapshot");
+  assert(!cleaned.products.some(p=>p.name==="QA Unused"));
+  assert(!cleaned.categories.some(c=>c.name==="QA Disposable"));
   const paintCategory = afterReturn.categories.find((c) => c.name === "Paint");
   const sheetCategory = afterReturn.categories.find((c) => c.name === "Sheet");
   for (const category of [paintCategory, sheetCategory])
@@ -1071,6 +1181,30 @@ try {
         v.capacity === 20000,
     ),
   );
+  await goto("Settings");
+  await page.getByRole("button",{name:"Users",exact:true}).click();
+  await click("Change admin password");
+  await page.getByLabel("Current admin password").fill("qa-password-123");
+  await page.getByLabel("New password",{exact:true}).fill("updated-example-passphrase");
+  await page.getByLabel("Confirm new password").fill("updated-example-passphrase");
+  await click("Save password");
+  await page.locator(".signin").waitFor();
+  await assert.rejects(bridge("snapshot"));
+  const signinAgain=async()=>{
+    await page.locator("input[name=username]").fill("qaadmin");
+    await page.locator("input[name=password]").fill("updated-example-passphrase");
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.locator(".sidebar").waitFor();
+  };
+  await signinAgain();
+  await app.evaluate(({powerMonitor})=>powerMonitor.emit("lock-screen"));
+  await page.locator(".signin").waitFor();
+  await assert.rejects(bridge("snapshot"));
+  await signinAgain();
+  await app.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16*60_000});
+  assert.equal((await bridge("status")).user,null);
+  await page.locator(".signin").waitFor();
+  await assert.rejects(bridge("snapshot"));
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify(
@@ -1083,9 +1217,9 @@ try {
           "Returned product flags and admin delete, cancel and restore",
           "supplier brand to purchase to stock to full Udhaar and customer statement",
           "automatic thermal printing with simulated printer",
-          "pending purchases, receipt, stock damage and inventory ledger",
+          "cash and Udhaar selection, pending purchases, receipt, stock damage and inventory ledger",
           "category pack sizes, product switching and packaging persistence",
-          "catalog UI, category cards and preselected product category",
+          "catalog delete and cancel, category cards and preselected product category",
           "customer and supplier udhaar and loans",
           "purchase and sale by product name",
           "partial sale",
@@ -1100,6 +1234,7 @@ try {
           "two-way live Admin and Cashier updates",
           "restart persistence",
           "renderer isolation",
+          "admin password change, screen lock and idle logout",
         ],
         artifacts: directory,
       },

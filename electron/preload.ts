@@ -4,10 +4,14 @@ const actions = new Set([
   "openCashier",
   "setup",
   "login",
+  "changePassword",
+  "unlockPrivacy",
+  "lockPrivacy",
   "logout",
   "snapshot",
   "saveMaster",
   "sale",
+  "deleteCatalogItem",
   "deleteSale",
   "restoreSale",
   "purchase",
@@ -39,6 +43,11 @@ const actions = new Set([
 contextBridge.exposeInMainWorld(
   "paintpro",
   Object.freeze({
+    onSessionExpired: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("paintpro:expired", listener);
+      return () => {ipcRenderer.removeListener("paintpro:expired", listener);};
+    },
     onStoreChange: (callback: () => void) => {
       const listener = () => callback();
       ipcRenderer.on("paintpro:changed", listener);
@@ -54,3 +63,14 @@ contextBridge.exposeInMainWorld(
     },
   }),
 );
+
+if (process.isMainFrame) {
+  let last = 0;
+  const activity = (event: Event) => {
+    if (!event.isTrusted || Date.now() - last < 1000) return;
+    last = Date.now();
+    ipcRenderer.send("paintpro:activity");
+  };
+  for (const event of ["keydown", "pointerdown", "wheel", "touchstart"])
+    window.addEventListener(event, activity, { capture: true, passive: true });
+}

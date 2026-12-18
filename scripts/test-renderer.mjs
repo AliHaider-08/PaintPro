@@ -102,6 +102,28 @@ try {
     fullPage: true,
   });
   assert.equal(state.newCustomers, 1);
+  const nav = page.locator(".sidebar nav");
+  await nav.getByRole("button", { name: "Udhaar & Loans" }).click();
+  const metrics = page.locator(".udhaar-page .history-metrics");
+  for (const tab of ["Customer", "Supplier"]) {
+    await page.getByRole("button", { name: tab + " Udhaar", exact: true }).click();
+    await metrics.getByText(tab === "Supplier" ? /390,500\.00/ : /12,345,678\.90/).first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1100, 1366, 1672]) {
+      await page.setViewportSize({width, height: 768});
+      assert(await metrics.locator("strong").evaluateAll(nodes =>
+        nodes.length === 4 && nodes.every(el => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth &&
+            el.closest(".card").offsetTop === nodes[0].closest(".card").offsetTop;
+        })), tab + " balances must fit on one line at " + width);
+      if (width === 1366) await metrics.screenshot({path: path.join(directory, tab + "-cards.png")});
+    }
+  }
+  await nav.getByRole("button", {name:"Dashboard", exact:true}).click();
+  await page.locator(".dashboard-grid").waitFor();
+  console.log("Verified single-line balances", directory);
   for (const [width, height] of [
     [1672, 900],
     [1350, 681],
@@ -146,14 +168,17 @@ try {
     await page.getByRole("heading", { level: 1, name: title }).waitFor();
     await home();
   }
-  await page.locator(".global-search input").fill("QA Paint");
+  await page.locator(".topbar .pos-clock").waitFor();
+  assert.equal(await page.locator(".topbar input").count(), 0);
+  await page.locator(".sidebar").getByRole("button", { name: "Products", exact: true }).click();
+  await page.locator(".catalog-filters input").fill("QA Paint");
   await page.getByRole("heading", { level: 1, name: "Products" }).waitFor();
   await page.getByText("QA Paint", { exact: true }).first().waitFor();
   await home();
   await call("logout");
   await page.reload();
   await page.locator("input[name=username]").fill("cashier");
-  await page.locator("input[name=password]").fill("qa-cashier-123");
+  await page.locator("input[name=password]").fill("qa-cashier-12345");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.locator(".pos-shell .pos-layout").waitFor();
   assert.deepEqual(

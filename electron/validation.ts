@@ -1,3 +1,4 @@
+import { lineAmount } from "./return-values";
 import { z } from "zod";
 export const id = z.coerce.number().int().positive();
 export const text = z.string().trim().min(1).max(250);
@@ -38,8 +39,7 @@ export const nonnegativeQuantity = z.coerce
     "Use at most three decimal places",
   );
 export const lineTotal = (price: number, quantity: number) => {
-  const numerator = BigInt(price) * BigInt(quantity) + 500n;
-  return bounded(Number((numerator - (numerator < 0 ? 999n : 0n)) / 1000n));
+  return bounded(lineAmount(price, quantity));
 };
 export const sum = (rows: any[], key: string) =>
   rows.reduce((s, r) => s + (r[key] || 0), 0);
