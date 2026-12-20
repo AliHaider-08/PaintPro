@@ -10,8 +10,9 @@ import path from "node:path";
 import fs from "node:fs";
 import { initialize } from "./database";
 import { StoreService, billingSchema } from "./service";
-import { backup, restore } from "./backups";
+import { backup, restore, publishRecovery, matchesSnapshot, pruneBackups, type Snapshot } from "./backups";
 import { invoiceHtml, reportHtml, documentHtml } from "./printing";
+import { fitPrintLayout } from "./print-layout";
 import { report } from "./reports";
 import { z } from "zod";
 import { excelWorkbook } from "./excel";
@@ -28,15 +29,52 @@ let window: BrowserWindow,
 const dataDir = app.getPath("userData"),
   activeFile = path.join(dataDir, "paintpro.db"),
   defaultBackups = path.join(dataDir, "backups");
+declare const PAINTPRO_ARCHIVE_HASH: string;
+// Keep a running development session's exit backup valid across rebuilds.
+const buildArchive = path.join(app.getAppPath(), ".data", `paintpro-project-${PAINTPRO_ARCHIVE_HASH}.zip`);
+const projectArchive = app.isPackaged
+  ? path.join(process.resourcesPath, "paintpro-project.zip")
+  : fs.existsSync(buildArchive) ? buildArchive : path.join(app.getAppPath(), ".data", "paintpro-project.zip");
+const driveConfig = path.join(dataDir, "drive-folder.json");
+let driveFolder = "";
+let recoveryMessage = "";
+let pendingCopy: Snapshot | undefined;
+let retryAt = 0;
+let recoveryWarning = false;
+let driveConfigError = false;
+let nextCheck = 0;
+async function completeBackup(store: StoreService, snapshot: Snapshot) {
+  pendingCopy = snapshot;
+  try {
+    await publishRecovery(store, snapshot, projectArchive, driveFolder, PAINTPRO_ARCHIVE_HASH);
+    await pruneBackups(store, snapshot);
+    pendingCopy = undefined;
+    nextCheck = Date.now() + 15 * 60000;
+    recoveryWarning = driveConfigError;
+    recoveryMessage = driveConfigError ? "Local backup verified. Select the Drive folder again." : driveFolder
+      ? "Local and Drive folder copies verified. Check Google Drive for upload status."
+      : "Local database and project ZIP verified.";
+  } catch (error) {
+    log(error);
+    retryAt = Date.now() + 5 * 60000;
+    recoveryWarning = true;
+    recoveryMessage = "Backup verification, copying or cleanup incomplete. Check folder access and disk space. Retrying in five minutes.";
+  }
+  return { ...snapshot, recoveryMessage };
+}
 const migrations = app.isPackaged
   ? path.join(process.resourcesPath, "migrations")
   : path.join(app.getAppPath(), "prisma", "migrations");
 const log = (error: unknown) => {
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.appendFileSync(
-    path.join(dataDir, "paintpro.log"),
-    `${new Date().toISOString()} ${String(error)}\n`,
-  );
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.appendFileSync(
+      path.join(dataDir, "paintpro.log"),
+      `${new Date().toISOString()} ${String(error)}\n`,
+    );
+  } catch {
+    console.error(error);
+  }
 };
 function secureWindow(options: Electron.BrowserWindowConstructorOptions = {}) {
   const win = new BrowserWindow({
@@ -81,12 +119,8 @@ async function outputHtml(
     await printWindow.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
     );
-    if (thermal)
-      await printWindow.webContents.insertCSS(
-        `body{width:${(paperWidth / 25.4) * 96}px}`,
-      );
     const contentHeight = await printWindow.webContents.executeJavaScript(
-      "document.fonts.ready.then(() => Math.ceil(document.body.getBoundingClientRect().height))",
+      `(${fitPrintLayout.toString()})(document, ${JSON.stringify(format)})`,
     );
     const heightInches = Math.max(3, contentHeight / 96 + 0.15);
     if (operation === "pdf") {
@@ -97,7 +131,7 @@ async function outputHtml(
       if (out.canceled || !out.filePath) return { cancelled: true };
       const buffer = await printWindow.webContents.printToPDF(
         format === "A4" || format === "A5"
-          ? { pageSize: format, printBackground: true }
+          ? { pageSize: format, printBackground: true, preferCSSPageSize: true }
           : {
               pageSize: {
                 width: paperWidth / 25.4,
@@ -116,6 +150,7 @@ async function outputHtml(
           silent: Boolean(options.printerName),
           deviceName: options.printerName,
           copies: options.printCopies,
+          collate: true,
           printBackground: true,
           ...(format === "A4" || format === "A5"
             ? { pageSize: format }
@@ -142,6 +177,8 @@ async function dispatch(
   action: string,
   payload: unknown,
 ) {
+  if (action === "status" && service.can("backup"))
+    return { ...await service.status(), recoveryMessage, recoveryWarning };
   if (action === "openCashier") {
     service.need("users");
     const win =
@@ -190,14 +227,22 @@ async function dispatch(
       .object({ format: z.enum(["xlsx", "pdf"]), report: z.unknown() })
       .parse(payload);
     const data = await report(service, p.report);
-    if (p.format === "pdf")
+    if (p.format === "pdf") {
+      const monthly = data.name === "Monthly sales";
+      const period = monthly && data.from.slice(0,7) === data.to.slice(0,7) &&
+        data.from.endsWith("-01") && new Date(data.to + "T00:00:00Z").getUTCDate() ===
+          new Date(Date.UTC(+data.to.slice(0,4), +data.to.slice(5,7), 0)).getUTCDate()
+        ? data.from.slice(0,7) : data.from + "_to_" + data.to;
+      const daily = monthly && data.from.slice(0,7) === data.to.slice(0,7)
+        ? await report(service, {name:"Daily sales", from:data.from, to:data.to}) : null;
       return outputHtml(
         window,
-        reportHtml(data, await service.settings()),
+        reportHtml(data, await service.settings(), daily?.rows),
         "A4",
         "pdf",
-        data.name,
+        monthly ? "Monthly-sales-" + period : data.name,
       );
+    }
     const out = await dialog.showSaveDialog(window, {
       defaultPath: data.name + ".xlsx",
       filters: [{ name: "Excel workbook", extensions: ["xlsx"] }],
@@ -240,19 +285,56 @@ async function dispatch(
       printCopies: 1,
     });
   }
+  if (action === "snapshot" && service.can("backup")) {
+    return { ...(await service.snapshot()), recovery: { driveFolder, recoveryMessage, recoveryWarning,
+      local: (await service.settings()).backupDirectory || defaultBackups } };
+  }
   if (action === "backupDirectory") {
     service.need("settings");
+    const { drive, disconnect } = z.object({
+      drive: z.boolean().optional(), disconnect: z.boolean().optional(),
+    }).parse(payload);
+    if (disconnect) {
+      fs.rmSync(driveConfig, { force: true });
+      driveFolder = "";
+      driveConfigError = recoveryWarning = false;
+      nextCheck = 0;
+      recoveryMessage = "";
+      pendingCopy = undefined;
+      return { disconnected: true };
+    }
     const result = await dialog.showOpenDialog(window, {
+      title: drive ? "Choose a private folder inside Google Drive" : "Choose local backup folder",
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled) return { cancelled: true };
     const value = result.filePaths[0];
+    const other = drive ? (await service.settings()).backupDirectory || defaultBackups : driveFolder;
+    if (other && path.resolve(value).toLowerCase() === path.resolve(other).toLowerCase())
+      throw new Error("Select different folders for the local and Drive copies.");
+    if (drive) {
+      const answer = await dialog.showMessageBox(window, {
+        type: "warning", buttons: ["Cancel", "Enable backups"], cancelId: 0, defaultId: 0,
+        message: "Is this a private Google Drive synced folder?",
+        detail: value + "\nPaintPro will copy the full store database and project source here. Anyone with folder access can read these files. Confirm sync in Google Drive for desktop.",
+      });
+      if (answer.response !== 1) return { cancelled: true };
+      fs.writeFileSync(driveConfig, JSON.stringify(value));
+      driveFolder = value;
+      driveConfigError = false;
+      nextCheck = 0;
+      return completeBackup(service, await backup(service, other));
+    }
+    const first = await backup(service, value);
+    recoveryMessage = "";
+    pendingCopy = undefined;
     await service.db.setting.upsert({
       where: { key: "backupDirectory" },
       create: { key: "backupDirectory", value },
       update: { value },
     });
-    return { path: value };
+    await completeBackup(service, first);
+    return { path: value, recoveryMessage };
   }
   if (action === "backup") {
     service.need("backup");
@@ -268,11 +350,12 @@ async function dispatch(
       if (destination && fs.existsSync(destination))
         throw new Error("Choose a new backup filename");
     }
-    return backup(
+    const saved = await backup(
       service,
       (await service.settings()).backupDirectory || defaultBackups,
       destination,
     );
+    return destination ? saved : completeBackup(service, saved);
   }
   if (action === "restore") {
     service.need("settings");
@@ -304,6 +387,9 @@ async function dispatch(
       defaultBackups,
       migrations,
     );
+    pendingCopy = undefined;
+    recoveryMessage = "";
+    nextCheck = 0;
     return { restored: true };
   }
   return service.execute(action, payload);
@@ -330,6 +416,71 @@ function checkIdle(session: WindowSession) {
 }
 const cashierWindow = () =>
   [...sessions.values()].find((s) => s.cashierOnly)?.win;
+
+let prompting = false;
+let readyToQuit = false;
+async function requestClose(main: BrowserWindow) {
+  if (prompting || closing) return;
+  prompting = true;
+  let failure = "Could not create the closing backup. Check folder access and disk space.";
+  try {
+    await queue;
+    if (main.isDestroyed()) return;
+    const configured = (await service.db.user.count()) > 0;
+    if (configured) {
+      const answer = await dialog.showMessageBox(main, {
+        type: "question",
+        title: "Close PaintPro",
+        message: "Back up your store before closing PaintPro?",
+        detail: (cashierWindow() ? "The cashier window will also close. " : "") +
+          "Only saved changes are included. Cancel to finish any unsaved work. " +
+          "PaintPro will close once the backup is verified.",
+        buttons: ["Back up and close", "Cancel"],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
+      if (answer.response !== 0) return;
+    }
+    // Stop new requests before draining accepted work, including cashier sales.
+    closing = true;
+    for (const { win } of sessions.values()) win.setEnabled(false);
+    main.setTitle("PaintPro · Backing up before closing…");
+    main.setProgressBar(2);
+    await queue;
+    if (configured || await service.db.user.count()) {
+      const directory = (await service.settings()).backupDirectory || defaultBackups;
+      await completeBackup(service, await backup(service, directory));
+      if (recoveryWarning) {
+        failure = recoveryMessage;
+        throw new Error(failure);
+      }
+    }
+    await service.db.$disconnect();
+    if (backupTimer) clearInterval(backupTimer);
+    readyToQuit = true;
+    app.quit();
+  } catch (error) {
+    log(error);
+    recoveryWarning = true;
+    recoveryMessage = failure;
+    for (const { win } of sessions.values()) win.setEnabled(true);
+    if (!main.isDestroyed()) {
+      main.setTitle("PaintPro");
+      main.setProgressBar(-1);
+      await dialog.showMessageBox(main, {
+        type: "error",
+        title: "PaintPro is still open",
+        message: "Backup incomplete. PaintPro stayed open.",
+        detail: recoveryMessage + " Check Settings → Backup & restore, then try closing again.",
+        buttons: ["OK"],
+      });
+    }
+  } finally {
+    if (!readyToQuit) closing = false;
+    prompting = false;
+  }
+}
 async function createStoreWindow(store: StoreService, cashierOnly: boolean) {
   const win = secureWindow({
     width: 1480,
@@ -344,6 +495,13 @@ async function createStoreWindow(store: StoreService, cashierOnly: boolean) {
   });
 
   const contents = win.webContents;
+  if (!cashierOnly) {
+    win.on("close", event => {
+      if (readyToQuit) return;
+      event.preventDefault();
+      void requestClose(win);
+    });
+  }
   sessions.set(contents, {
     win,
     store,
@@ -415,6 +573,7 @@ app
       session.lastInput = Date.now();
     });
     ipcMain.handle("paintpro:call", (event, action, payload) => {
+      if (closing) return { ok: false, error: "PaintPro is backing up before closing." };
       const session = sessions.get(event.sender);
       if (!session || event.senderFrame !== event.sender.mainFrame)
         return { ok: false, error: "Untrusted request" };
@@ -495,28 +654,41 @@ app
       return task;
     });
     window = await createStoreWindow(service, false);
+    try {
+      if (fs.existsSync(driveConfig)) driveFolder = z.string().parse(JSON.parse(fs.readFileSync(driveConfig, "utf8")));
+    } catch (error) {
+      log(error);
+      recoveryMessage = "Select the Google Drive folder again.";
+      driveConfigError = recoveryWarning = true;
+    }
+    let checking = false;
     const autoBackup = () => {
+      if (checking || closing) return;
+      checking = true;
       queue = queue.then(async () => {
         try {
           if (!(await service.db.user.count())) return;
+          const directory = (await service.settings()).backupDirectory || defaultBackups;
           const last = await service.db.backupLog.findFirst({
-            where: { kind: "AUTO" },
+            where: { kind: { in: ["AUTO", "MANUAL"] }, path: { startsWith: path.join(directory, "paintpro-") } },
             orderBy: { id: "desc" },
           });
-          if (
-            last &&
-            new Date(last.createdAt).toLocaleDateString() ===
-              new Date().toLocaleDateString()
-          )
-            return;
-          await backup(
-            service,
-            (await service.settings()).backupDirectory || defaultBackups,
-            undefined,
-            "AUTO",
-          );
+          const today = last && path.dirname(last.path) === directory &&
+            /^paintpro-[\dTZ-]+-(auto|manual)\.db$/.test(path.basename(last.path)) &&
+            new Date(last.createdAt).toLocaleDateString() === new Date().toLocaleDateString();
+          const due = Date.now() >= (pendingCopy ? retryAt : nextCheck);
+          if (!last || !today || !fs.existsSync(last.path) || (due && !(await matchesSnapshot(last)))) {
+            await completeBackup(service, await backup(service, directory, undefined, "AUTO"));
+          } else if (due) {
+            await completeBackup(service, { path: last.path, hash: last.hash, size: last.size });
+          }
         } catch (e) {
+          recoveryWarning = true;
+          nextCheck = 0;
+          recoveryMessage = "Automatic backup failed. Check the local folder and available disk space.";
           log(e);
+        } finally {
+          checking = false;
         }
       });
     };
@@ -530,6 +702,13 @@ app
   });
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", (event) => {
+  if (readyToQuit || !locked) return;
+  const main = [...sessions.values()].find(s => !s.cashierOnly)?.win;
+  if (main) {
+    event.preventDefault();
+    void requestClose(main);
+    return;
+  }
   if (closing) return;
   event.preventDefault();
   closing = true;

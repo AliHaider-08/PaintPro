@@ -1,7 +1,8 @@
 import {normal,productName,sameShade} from "../electron/shades";
 import {privacyPeriods,privacyRange,type PrivacyPeriod} from "./privacy-range";
 import { loanLabel } from "../electron/loan-label";
-import { categorySizes, fixedSizes, packDefaults } from "../electron/category-sizes";
+import { fitPrintLayout } from "../electron/print-layout";
+import { categorySizes, convertedQuantity, fixedSizes, packDefaults } from "../electron/category-sizes";
 import { returnValues, previewAmount, stockValue } from "../electron/return-values";
 import React, {
   useEffect,
@@ -240,10 +241,9 @@ function Field({ label, children, hint }: any) {
     </label>
   );
 }
-function Table({ rows, columns, empty, actions, onRow, actionsLabel = "Actions" }: any) {
+function Table({ rows, perPage = 12, columns, empty, actions, onRow, canOpenRow, rowDetail, actionsLabel = "Actions" }: any) {
   const [page, setPage] = useState(0);
   useEffect(() => setPage(0), [rows.length]);
-  const perPage = 12;
   const last = Math.max(0, Math.ceil(rows.length / perPage) - 1),
     current = Math.min(page, last);
   return (
@@ -263,10 +263,10 @@ function Table({ rows, columns, empty, actions, onRow, actionsLabel = "Actions" 
               {rows
                 .slice(current * perPage, (current + 1) * perPage)
                 .map((r: any, i: number) => (
+                  <React.Fragment key={r.id ?? i}>
                   <tr
-                    key={r.id ?? i}
-                    className={onRow ? "clickable" : ""}
-                    onClick={() => onRow?.(r)}
+                    className={onRow && (!canOpenRow || canOpenRow(r)) ? "clickable" : ""}
+                    onClick={() => { if (!canOpenRow || canOpenRow(r)) onRow?.(r); }}
                   >
                     {columns.map((c: any) => (
                       <td key={c.key} className={c.className || ""}>
@@ -282,6 +282,8 @@ function Table({ rows, columns, empty, actions, onRow, actionsLabel = "Actions" 
                       </td>
                     )}
                   </tr>
+                  {rowDetail?.(r)}
+                  </React.Fragment>
                 ))}
             </tbody>
           </table>
@@ -403,6 +405,11 @@ function AuthPanel({
         aria-label="Adnan Paint Store — Premium Paints, Better Tomorrow"
       />
       <form className="signin-panel" onSubmit={(e) => submit(e, remember)}>
+        {!setup && (
+          <div className="signin-kalima">
+            <span lang="ar" dir="rtl">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</span>
+          </div>
+        )}
         <img className="signin-logo" src={storeLogo} alt="Adnan Paint Store" />
         <div className="signin-rule" aria-hidden="true">
           <span>
@@ -523,6 +530,11 @@ function AuthPanel({
         <div className="signin-rule signin-caption">
           Your trusted paint store solution
         </div>
+        {!setup && (
+          <small className="signin-credit">
+            Powered by <strong>Devzone System</strong> <span>2027</span>
+          </small>
+        )}
       </form>
       {help && (
         <Modal title="Forgot Password?" onClose={() => setHelp(false)}>
@@ -635,7 +647,8 @@ function App() {
         setOnline(true);
         if (
           state.user?.id === data.user.id &&
-          (TODAY() !== day || state.lastBackupId !== data.backups[0]?.id)
+          (TODAY() !== day || state.lastBackupId !== data.backups[0]?.id ||
+            state.recoveryMessage !== data.recovery?.recoveryMessage)
         ) {
           await load();
         }
@@ -701,7 +714,7 @@ function App() {
       const result = await call(action, payload);
       if (!result?.cancelled) {
         await load();
-        if (message) setToast(message);
+        if (result?.recoveryMessage || message) setToast(result?.recoveryMessage || message);
       }
       return result;
     } catch (e: any) {
@@ -876,7 +889,11 @@ function App() {
               style={{ background: online ? undefined : "var(--wine)" }}
             />{" "}
             {online ? "System Online" : "System Offline"} <i />{" "}
-            {cashier ? (
+            {data?.recovery?.recoveryWarning ? (
+              <strong role="alert" className="negative" title={data.recovery.recoveryMessage}>
+                Backup needs attention · Check Settings
+              </strong>
+            ) : cashier ? (
               "Point of Sale"
             ) : (
               <>
@@ -1585,7 +1602,7 @@ function fields(entity: string, d: Row): FieldDef[] {
           key: "dimension",
           label: "Measurement dimension",
           type: "select",
-          options: ["volume", "mass", "count"],
+          options: ["volume", "mass", "count", "length"],
         },
       ];
     case "customer":
@@ -1597,14 +1614,7 @@ function fields(entity: string, d: Row): FieldDef[] {
               {
                 key: "type",
                 label: "Customer type",
-                type: "select",
-                options: ["Retail", "Wholesale", "Contractor", "Painter"],
-              },
-              {
-                key: "creditLimit",
-                label: "Credit limit",
-                type: "number",
-                hint: "Zero allows fully paid sales only.",
+                type: "customerType",
               },
             ]
           : [
@@ -1765,7 +1775,7 @@ function DynamicForm({
       next.unitId = catalog.units[0]?.id;
     }
     if (field === "packageSize" && !initial.stock?.quantity && (sizes.length || suggested.length)) {
-      const {symbol, capacity} = packDefaults(value);
+      const {symbol, capacity} = packDefaults(value, categoryName);
       next.unitId =
         catalog.units.find((u: Row) => u.symbol === symbol)?.id ??
         values.unitId;
@@ -1794,7 +1804,9 @@ function DynamicForm({
         {!!suggested.length && <datalist id={suggestionId}>{suggested.map(size=><option key={size} value={size}/>)}</datalist>}
         {visibleFields.map((f: FieldDef) => f.type==="shade" ? (f.key==="colour" ? <ShadeFields key="shade" value={values} change={patch=>setValues({...values,...patch})}/> : null) : (
           <Field key={f.key} label={f.icon ? <><f.icon aria-hidden="true" />{f.label}</> : f.label} hint={f.hint}>
-            {f.key==="packageSize" && suggested.length ? (
+            {f.type === "customerType" ? (
+              <input readOnly value="Normal customer" />
+            ) : f.key==="packageSize" && suggested.length ? (
               <input required list={suggestionId} value={values.packageSize}
                 placeholder="Select or type a size" onChange={e=>choose("packageSize",e.target.value)}/>
             ) : f.type === "select" ? (
@@ -1896,9 +1908,11 @@ function MasterEditor({
 }: any) {
   const { data, run } = useApp();
   const prepared = { ...record };
+  // Preserve legacy classifications on edit and use standard pricing for new customers.
+  if (entity === "customer") prepared.type = record?.type || "Retail";
   if (entity === "product" || entity === "supplier")
     prepared.brandName = record?.brand?.name || record?.brandName || "";
-  for (const key of ["openingBalance", "creditLimit", "price"])
+  for (const key of ["openingBalance", "price"])
     if (prepared[key] !== undefined) prepared[key] /= 100;
   if (entity === "variant") {
     for (const key of ["cost", "retail", "wholesale"])
@@ -1958,7 +1972,15 @@ function CategoryPicture({ category }: { category: Row }) {
     oil: "enamel paint",
     "oil paint": "enamel paint",
     sheet: "interior emulsion",
+    wethersheet: "interior emulsion",
     "paint oil": "enamel paint",
+    "metallic finish": "enamel paint",
+    "matt finish": "interior emulsion",
+    "aluminium paint": "enamel paint",
+    "aqua stainmree": "wood stains & varnishes",
+    "sunrise flexi coat paint": "exterior paint",
+    "polyurethane varnish": "wood stains & varnishes",
+    lacquer: "wood stains & varnishes",
     brushes: "brushes, rollers & tools",
     roller: "brushes, rollers & tools",
     "roll buff": "brushes, rollers & tools",
@@ -1968,15 +1990,22 @@ function CategoryPicture({ category }: { category: Row }) {
     turpentine: "thinners & solvents",
     "paint spray": "spray paint",
     "wall putty": "wall putty & fillers",
+    "interior wall putty": "wall putty & fillers",
+    "exterior wall putty": "wall putty & fillers",
     sunehri: "tints & colorants",
     sealer: "primers & sealers",
+    "wall sealer": "primers & sealers",
+    regmal: "brushes, rollers & tools",
+    chonnatube: "wall putty & fillers",
     primer: "primers & sealers",
-    "primer interior": "primers & sealers",
-    "primer exterior": "primers & sealers",
+    "interior primer": "primers & sealers",
+    "undercoat primer": "primers & sealers",
+    "exterior primer": "primers & sealers",
     "red ox": "tints & colorants",
     "red oxide primer": "primers & sealers",
     "paint remover": "thinners & solvents",
     "synthetic varnish": "wood stains & varnishes",
+    varnish: "wood stains & varnishes",
   };
   const index = categoryPictures.indexOf(pictures[name] ?? name);
   if (index < 0)
@@ -2001,8 +2030,8 @@ const categoryAliases: Record<string, string> = {
   gilo: "glue",
   sunehri: "sunheri",
   "paint spray": "spray paint",
-  "primer interior": "interior primer",
-  "primer exterior": "exterior primer",
+  "interior primer": "primer interior",
+  "exterior primer": "primer exterior",
   "red ox": "redox red oxide",
   "red oxide primer": "redox primer",
 };
@@ -2333,7 +2362,7 @@ function Master({ entity }: any) {
         ),
         render: (r: Row) => (
           <Badge tone={supplier && r.balance > 0 ? "due" : ""}>
-            {entity === "supplier" ? r.brand?.name || "Unassigned" : r.type}
+            {entity === "supplier" ? r.brand?.name || "Unassigned" : "Normal customer"}
           </Badge>
         ),
       },
@@ -2348,16 +2377,6 @@ function Master({ entity }: any) {
           r.balance > 0 ? <strong>{fmt(r.balance)}</strong> : fmt(r.balance),
       },
     );
-    if (entity === "customer")
-      columns.push({
-        key: "creditLimit",
-        label: (
-          <span>
-            <CreditCard /> Credit limit
-          </span>
-        ),
-        render: (r: Row) => fmt(r.creditLimit),
-      });
   }
   const allowed = can("parties");
   const addButton = allowed && (
@@ -2457,14 +2476,147 @@ function Master({ entity }: any) {
     </>
   );
 }
+function InvoiceDetails({ detail, isSale, statement = false }: { detail: Row; isSale: boolean; statement?: boolean }) {
+  const { fmt } = useApp();
+  const returned = sum(detail.returns, "total");
+  const refunds = sum(detail.returns, "refund");
+  const paid = sum(detail.payments, "amount");
+  const due = detail.outstanding;
+  const status = due < 0 ? "Credit" : due === 0 ? "Settled" : paid > refunds ? "Partially paid" : "Unpaid";
+  return (
+    <>
+      {statement ? (
+        <>
+          <div className="invoice-overview">
+            <div>Invoice total<strong>{fmt(detail.total)}</strong></div>
+            <div>{refunds ? "Paid after refunds" : "Paid"}<strong>{fmt(paid - refunds)}</strong></div>
+            <div className={due > 0 ? "invoice-due" : "invoice-settled"}>
+              {due < 0 ? "Credit" : "Balance due"} <span>{status}</span>
+              <strong>{fmt(Math.abs(due))}</strong>
+            </div>
+          </div>
+          {!!(detail.discount || detail.charges || returned || refunds) && (
+            <div className="invoice-breakdown">
+              <span>Subtotal <b>{fmt(detail.subtotal)}</b></span>
+              {!!detail.discount && <span>Discount <b>−{fmt(detail.discount)}</b></span>}
+              {!!detail.charges && <span>Charges <b>+{fmt(detail.charges)}</b></span>}
+              {!!returned && <span>Returns <b>−{fmt(returned)}</b></span>}
+              {!!refunds && <span>Refunded <b>{fmt(refunds)}</b></span>}
+            </div>
+          )}
+          <h3 className="subheading">Items ({detail.items.length})</h3>
+        </>
+      ) : (
+      <div className="summary-strip">
+        <span>
+          {isSale ? "Customer" : "Supplier"}
+          <strong>
+            {detail.customer?.name || detail.supplier?.name || "Walk-in"}
+          </strong>
+        </span>
+        <span>
+          Total
+          <strong>
+            {fmt(detail.total - sum(detail.returns, "total"))}
+          </strong>
+        </span>
+        <span>
+          Outstanding<strong>{fmt(detail.outstanding)}</strong>
+        </span>
+      </div>
+      )}
+      <Table
+        rows={detail.items}
+        columns={[
+          { key: "description", label: "PRODUCT" },
+          {
+            key: "quantity",
+            label: "QUANTITY",
+            render: (r: Row) => qty(r.quantity),
+          },
+          {
+            key: "price",
+            label: "UNIT PRICE",
+            render: (r: Row) => fmt(r.price),
+          },
+          {
+            key: "total",
+            label: "TOTAL",
+            render: (r: Row) => fmt(r.total),
+          },
+          {
+            key: "returned",
+            label: "RETURNED",
+            render: (r: Row) =>
+              isSale ? (
+                <ReturnStatus item={r} />
+              ) : (
+                qty(sum(r.returnItems, "quantity"))
+              ),
+          },
+        ]}
+      />
+      <h3 className="subheading">Payment history</h3>
+      <Table
+        rows={detail.payments}
+        columns={[
+          {
+            key: "createdAt",
+            label: "DATE",
+            render: (r: Row) => date(r.createdAt),
+          },
+          { key: "reference", label: "REFERENCE" },
+          { key: "method", label: "METHOD" },
+          {
+            key: "amount",
+            label: "AMOUNT",
+            render: (r: Row) => fmt(r.amount),
+          },
+        ]}
+        empty={{
+          title: "No payments recorded",
+          text: "Payments made at checkout appear here.",
+          icon: Wallet,
+        }}
+      />
+      {(!statement || detail.returns.length > 0) && <>
+      <h3 className="subheading">Returns</h3>
+      <Table
+        rows={detail.returns}
+        columns={[
+          { key: "number", label: "REFERENCE" },
+          { key: "reason", label: "REASON" },
+          {
+            key: "total",
+            label: "VALUE",
+            render: (r: Row) => fmt(r.total),
+          },
+          {
+            key: "refund",
+            label: "REFUND",
+            render: (r: Row) => fmt(r.refund),
+          },
+        ]}
+        empty={{
+          title: "No returns",
+          text: "Returns remain linked to this invoice.",
+          icon: ArrowLeftRight,
+        }}
+      />
+      </>}
+    </>
+  );
+}
 function Statement({ kind, party, onClose }: any) {
   const { data: d, fmt } = useApp();
+  const [invoiceId, setInvoiceId] = useState<number | null>(null);
   const isCustomer = kind === "customer",
     invoices = (isCustomer ? d.sales : d.purchases).filter(
       (i: Row) =>
         (isCustomer ? i.customerId : i.supplierId) === party.id &&
         (isCustomer || i.status === "RECEIVED"),
     );
+  const invoice = invoices.find((i: Row) => i.id === invoiceId);
   let events: Row[] = [
     {
       createdAt: null,
@@ -2477,6 +2629,8 @@ function Statement({ kind, party, onClose }: any) {
     ...invoices.map((i: Row) => ({
       createdAt: isCustomer ? i.createdAt : i.receivedAt ?? i.createdAt,
       reference: i.number,
+      invoiceId: i.id,
+      sale: isCustomer ? i : null,
       debit: i.total,
       credit: 0,
     })),
@@ -2512,12 +2666,15 @@ function Statement({ kind, party, onClose }: any) {
       new Date(a.createdAt || 0).getTime() -
       new Date(b.createdAt || 0).getTime(),
   );
+  const invoiceRows = events.filter((r) => r.invoiceId != null);
+  const index = invoiceRows.findIndex((r) => r.invoiceId === invoiceId);
   let balance = 0;
   events = events.map((e) => ({
     ...e,
     balance: (balance += e.debit - e.credit),
   }));
   return (
+    <>
     <Modal wide title={`${party.name} · statement`} onClose={onClose}>
       <div className="summary-strip">
         <span>
@@ -2535,13 +2692,50 @@ function Statement({ kind, party, onClose }: any) {
       </div>
       <Table
         rows={events}
+        canOpenRow={(r: Row) => r.invoiceId != null}
+        onRow={(r: Row) => setInvoiceId(r.invoiceId)}
+        rowDetail={({ sale }: Row) => sale && (
+          <tr>
+            <td colSpan={5} className="statement-purchase">
+              <table aria-label={`Items bought on invoice ${sale.number}`}>
+                <thead>
+                  <tr><th>Product &amp; pack</th><th>Qty</th><th>Unit price</th><th>Line total</th></tr>
+                </thead>
+                <tbody>
+                  {sale.items.map((item: Row) => (
+                    <tr key={item.id}>
+                      <td>
+                        {item.description}
+                        {item.returnItems.length > 0 && <ReturnStatus item={item} />}
+                      </td>
+                      <td>{qty(item.quantity)}</td>
+                      <td>{fmt(item.price)}</td>
+                      <td>{fmt(item.total)}</td>
+                    </tr>
+                  ))}
+                  {!!sale.discount && (
+                    <tr><td colSpan={3}>Invoice discount</td><td>−{fmt(sale.discount)}</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </td>
+          </tr>
+        )}
         columns={[
           {
             key: "createdAt",
             label: "DATE",
             render: (r: Row) => (r.createdAt ? date(r.createdAt) : "Opening"),
           },
-          { key: "reference", label: "REFERENCE" },
+          {
+            key: "reference",
+            label: "REFERENCE",
+            render: (r: Row) => r.invoiceId == null ? r.reference : (
+              <button type="button" className="statement-invoice" aria-haspopup="dialog">
+                <Receipt size={15} aria-hidden="true" /> {r.reference} <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            ),
+          },
           {
             key: "debit",
             label: "CHARGES / REFUNDS",
@@ -2560,6 +2754,32 @@ function Statement({ kind, party, onClose }: any) {
         ]}
       />
     </Modal>
+    {invoice && (
+      <Modal wide title={invoice.number}
+        description={party.name + " · " + (isCustomer ? "Sales invoice" : "Purchase invoice") + " · " + date(invoice.receivedAt ?? invoice.createdAt)}
+        onClose={() => setInvoiceId(null)}>
+        <div className="invoice-browser">
+          <nav aria-label="Statement invoices">
+            <Button kind="text" onClick={() => setInvoiceId(null)}>
+              <ChevronLeft size={16} /> Back to statement
+            </Button>
+            {invoiceRows.length > 1 && <div>
+              <Button kind="small" disabled={index <= 0}
+                onClick={() => setInvoiceId(invoiceRows[index - 1].invoiceId)}>
+                <ChevronLeft size={15} /> Previous
+              </Button>
+              <span aria-live="polite">{index + 1} of {invoiceRows.length}</span>
+              <Button kind="small" disabled={index >= invoiceRows.length - 1}
+                onClick={() => setInvoiceId(invoiceRows[index + 1].invoiceId)}>
+                Next <ChevronRight size={15} />
+              </Button>
+            </div>}
+          </nav>
+          <InvoiceDetails key={invoice.id} detail={invoice} isSale={isCustomer} statement />
+        </div>
+      </Modal>
+    )}
+    </>
   );
 }
 function matchesProduct(product: Row, query: string, pack = "") {
@@ -3892,11 +4112,7 @@ function POS() {
       ? "Enter a payment between zero and the total."
       : due > 0 && !customer
         ? "Select a registered customer before selling on Udhaar."
-        : due > 0 &&
-            customer?.creditLimit !== undefined &&
-            due + customer.balance > customer.creditLimit
-          ? "This exceeds the customer’s credit limit. Increase the payment or review the limit in Customers."
-          : "";
+        : "";
   const checkout = async () => {
     if (invalid || !paying || paymentError || addingCustomer) return;
     try {
@@ -4405,11 +4621,22 @@ function POS() {
           }}
         />
       )}
-      {invoice && <Invoice id={invoice} onClose={() => setInvoice(null)} />}
+      {invoice && (
+        <Invoice
+          id={invoice}
+          onClose={() => setInvoice(null)}
+          onDone={() => {
+            setInvoice(null);
+            setSearch("");
+            setCategory("");
+            requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".pos-search input")?.focus());
+          }}
+        />
+      )}
     </div>
   );
 }
-function Invoice({ id, onClose }: any) {
+function Invoice({ id, onClose, onDone }: any) {
   const { data: d, run, fail, busy } = useApp();
   const [format, setFormat] = useState(d.settings.paperSize || "A4"),
     [html, setHtml] = useState("");
@@ -4469,6 +4696,11 @@ function Invoice({ id, onClose }: any) {
           <Printer size={16} />
           Print
         </Button>
+        {onDone && (
+          <Button disabled={busy} onClick={onDone}>
+            <Check size={16} /> Done
+          </Button>
+        )}
       </div>
       <div
         className="invoice-paper"
@@ -4487,6 +4719,14 @@ function Invoice({ id, onClose }: any) {
             title="Invoice"
             sandbox="allow-same-origin"
             srcDoc={html}
+            onLoad={async event => {
+              const frame = event.currentTarget;
+              const doc = frame.contentDocument;
+              if (!doc?.querySelector("main")) return;
+              await fitPrintLayout(doc, format);
+              if (frame.clientWidth && doc.body)
+                doc.body.style.zoom = String(Math.min(1, frame.clientWidth / doc.body.offsetWidth));
+            }}
           />
         )}
       </div>
@@ -5081,100 +5321,7 @@ function Transactions({ kind }: any) {
       {show && <PurchaseForm onClose={() => setShow(false)} />}
       {detail && (
         <Modal wide title={detail.number} onClose={() => setDetail(null)}>
-          <div className="summary-strip">
-            <span>
-              {isSale ? "Customer" : "Supplier"}
-              <strong>
-                {detail.customer?.name || detail.supplier?.name || "Walk-in"}
-              </strong>
-            </span>
-            <span>
-              Total
-              <strong>
-                {fmt(detail.total - sum(detail.returns, "total"))}
-              </strong>
-            </span>
-            <span>
-              Outstanding<strong>{fmt(detail.outstanding)}</strong>
-            </span>
-          </div>
-          <Table
-            rows={detail.items}
-            columns={[
-              { key: "description", label: "PRODUCT" },
-              {
-                key: "quantity",
-                label: "QUANTITY",
-                render: (r: Row) => qty(r.quantity),
-              },
-              {
-                key: "price",
-                label: "UNIT PRICE",
-                render: (r: Row) => fmt(r.price),
-              },
-              {
-                key: "total",
-                label: "TOTAL",
-                render: (r: Row) => fmt(r.total),
-              },
-              {
-                key: "returned",
-                label: "RETURNED",
-                render: (r: Row) =>
-                  isSale ? (
-                    <ReturnStatus item={r} />
-                  ) : (
-                    qty(sum(r.returnItems, "quantity"))
-                  ),
-              },
-            ]}
-          />
-          <h3 className="subheading">Payment history</h3>
-          <Table
-            rows={detail.payments}
-            columns={[
-              {
-                key: "createdAt",
-                label: "DATE",
-                render: (r: Row) => date(r.createdAt),
-              },
-              { key: "reference", label: "REFERENCE" },
-              { key: "method", label: "METHOD" },
-              {
-                key: "amount",
-                label: "AMOUNT",
-                render: (r: Row) => fmt(r.amount),
-              },
-            ]}
-            empty={{
-              title: "No payments recorded",
-              text: "Payments made at checkout appear here.",
-              icon: Wallet,
-            }}
-          />
-          <h3 className="subheading">Returns</h3>
-          <Table
-            rows={detail.returns}
-            columns={[
-              { key: "number", label: "REFERENCE" },
-              { key: "reason", label: "REASON" },
-              {
-                key: "total",
-                label: "VALUE",
-                render: (r: Row) => fmt(r.total),
-              },
-              {
-                key: "refund",
-                label: "REFUND",
-                render: (r: Row) => fmt(r.refund),
-              },
-            ]}
-            empty={{
-              title: "No returns",
-              text: "Returns remain linked to this invoice.",
-              icon: ArrowLeftRight,
-            }}
-          />
+          <InvoiceDetails detail={detail} isSale={isSale} />
           <div className="form-actions">
             {can("returns") &&
               detail.status !== "ORDERED" &&
@@ -5272,7 +5419,7 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
     const input=entries[keyFor(index)]??{};
     const packageSize=size||input.packageSize||"";
     const old=existing.find(v=>normal(v.packageSize)===normal(packageSize));
-    const defaults=packDefaults(packageSize);
+    const defaults=packDefaults(packageSize,categoryName);
     return {packageSize,quantity:input.quantity??"",wholesale:input.wholesale??"",
       unitId:old?.unitId??input.unitId??unitFor(defaults.symbol),
       capacity:old?old.capacity/1000:input.capacity??defaults.capacity,
@@ -5842,10 +5989,10 @@ type StockActions = {
   ledger: (record: Row) => void;
 };
 const movementTypes = [
-  { kind: "ADJUSTMENT", label: "Adjust quantity", icon: ClipboardList },
-  { kind: "OPENING", label: "Opening stock", icon: Boxes },
-  { kind: "DAMAGE", label: "Record damage", icon: AlertTriangle },
-  { kind: "CONVERSION", label: "Convert packs", icon: ArrowLeftRight },
+  { kind: "ADJUSTMENT", label: "Adjust quantity", hint: "Add or remove stock", icon: ClipboardList },
+  { kind: "OPENING", label: "Opening stock", hint: "Enter starting quantities", icon: Boxes },
+  { kind: "DAMAGE", label: "Record damage", hint: "Deduct damaged goods", icon: AlertTriangle },
+  { kind: "CONVERSION", label: "Convert packs", hint: "Change packaging size", icon: ArrowLeftRight },
 ];
 function InventoryList({ start, ledger }: StockActions) {
   const { data: d, fmt, can } = useApp();
@@ -5997,6 +6144,20 @@ function InventoryList({ start, ledger }: StockActions) {
                 </b>
               ),
             },
+            ...(can("profit")
+              ? [{
+                  key: "cost",
+                  label: "Purchase price",
+                  className: "mono",
+                  render: (v: Row) => fmt(v.cost),
+                }]
+              : []),
+            {
+              key: "retail",
+              label: "Sale price",
+              className: "mono",
+              render: (v: Row) => fmt(v.retail),
+            },
             {
               key: "minimum",
               label: "Minimum",
@@ -6006,7 +6167,7 @@ function InventoryList({ start, ledger }: StockActions) {
             ...(can("profit")
               ? [
                   {
-                    key: "cost",
+                    key: "stockValue",
                     label: "Value",
                     className: "mono",
                     render: (v: Row) => fmt(value(v)),
@@ -6103,19 +6264,19 @@ function AdjustmentLog({ start, ledger }: StockActions) {
   return (
     <div className="operations adjustment-view">
       <header className="ops-title">
-        <h1>Stock Adjustments</h1>
+        <h1><ClipboardList size={24} /> Stock Adjustments</h1>
         <span className="ops-count">
           {d.adjustments.length}{" "}
           {d.adjustments.length === 1 ? "record" : "records"}
         </span>
       </header>
       <div className="change-buttons">
-        {movementTypes.map(({ kind, label, icon: Icon }) => (
+        {movementTypes.map(({ kind, label, hint, icon: Icon }) => (
           <button key={kind} onClick={() => start(kind)}>
             <span>
               <Icon size={21} />
             </span>
-            {label}
+            <div>{label}<small>{hint}</small></div>
             <ArrowRight size={16} />
           </button>
         ))}
@@ -6161,6 +6322,7 @@ function AdjustmentLog({ start, ledger }: StockActions) {
         <Table
           key={JSON.stringify([search, type])}
           rows={rows}
+          onRow={(r: Row) => ledger({ reference: r.reference, name: r.reference })}
           columns={[
             {
               key: "createdAt",
@@ -6177,7 +6339,9 @@ function AdjustmentLog({ start, ledger }: StockActions) {
               label: "Movement",
               render: (r: Row) => (
                 <>
-                  <b>{titleCase(lines(r)[0]?.type ?? "ADJUSTMENT")}</b>
+                  <b className="movement-tag" data-kind={lines(r)[0]?.type}>
+                    {titleCase(lines(r)[0]?.type ?? "ADJUSTMENT")}
+                  </b>
                   <small>{r.reference}</small>
                 </>
               ),
@@ -6255,14 +6419,34 @@ function Inventory({ adjustments = false }: any) {
     setValues({
       kind,
       variantId: variantId ?? "",
-      quantity: 0,
+      quantity: "",
+      direction: "add",
       reason: "",
       targetVariantId: "",
-      targetQuantity: 1,
     });
     setShow(true);
   }
   const chosen = d.variants.find((v: Row) => v.id === +values.variantId);
+  const converting = values.kind === "CONVERSION";
+  const removing = converting || values.kind === "DAMAGE" ||
+    (values.kind === "ADJUSTMENT" && values.direction === "remove");
+  const amount = Math.round(Number(values.quantity || 0) * 1000);
+  const delta = removing ? -amount : amount;
+  const onHand = chosen?.stock?.quantity ?? 0;
+  const outputs = converting && chosen ? d.variants.filter((v: Row) =>
+    v.active && v.id !== chosen.id && v.productId === chosen.productId &&
+    v.unit.dimension === chosen.unit.dimension) : [];
+  const target = outputs.find((v: Row) => v.id === +values.targetVariantId);
+  const output = target ? convertedQuantity(amount, chosen.capacity, target.capacity) : 0;
+  const warning = chosen && onHand + delta < 0 && d.settings.allowNegativeStock !== "true"
+    ? "Insufficient stock for this change."
+    : converting && chosen && !outputs.length
+      ? "This product has no other compatible packaging."
+      : target && amount > 0 && !output
+        ? "Choose an input quantity that converts exactly to three decimal places."
+        : "";
+  const movement = movementTypes.find((m) => m.kind === values.kind);
+  const ready = chosen && amount > 0 && (!converting || target) && !warning && values.reason?.trim();
   return (
     <>
       {adjustments ? (
@@ -6321,33 +6505,32 @@ function Inventory({ adjustments = false }: any) {
       )}
       {show && (
         <Modal
-          title="Record stock change"
-          description="Changes are permanent ledger entries. Use a correcting entry if needed."
+          title={movement?.label}
+          description="Review the quantities before saving. This creates a permanent ledger entry."
           onClose={() => setShow(false)}
         >
-          <form
+          <form className="adjustment-form"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (!ready || busy) return;
               try {
                 await run("adjustment", {
-                  ...values,
-                  targetVariantId:
-                    values.kind === "CONVERSION"
-                      ? values.targetVariantId
-                      : undefined,
-                  targetQuantity:
-                    values.kind === "CONVERSION"
-                      ? values.targetQuantity
-                      : undefined,
+                  variantId: chosen.id,
+                  kind: values.kind,
+                  reason: values.reason.trim(),
+                  quantity: delta / 1000,
+                  targetVariantId: target?.id,
+                  targetQuantity: converting ? output / 1000 : undefined,
                 });
                 setShow(false);
               } catch {}
             }}
           >
+            <div className="movement-fields">
             <Field label="Movement type">
               <select
                 value={values.kind}
-                onChange={(e) => setValues({ ...values, kind: e.target.value })}
+                onChange={(e) => setValues({ ...values, kind: e.target.value, direction: "add", targetVariantId: "", quantity: "" })}
               >
                 {movementTypes.map(({ kind: s }) => (
                   <option key={s} value={s}>
@@ -6356,74 +6539,65 @@ function Inventory({ adjustments = false }: any) {
                 ))}
               </select>
             </Field>
-            <Field label="Input product & packaging">
-              <VariantSelect
-                value={values.variantId}
-                onChange={(variantId: number) =>
-                  setValues({ ...values, variantId })
+            {values.kind === "ADJUSTMENT" && (
+              <div className="stock-direction" role="group" aria-label="Stock action">
+                {["add", "remove"].map((direction) => (
+                  <button key={direction} type="button" aria-pressed={values.direction === direction}
+                    onClick={() => setValues({ ...values, direction })}>
+                    {direction === "add" ? <ArrowUpRight size={16}/> : <ArrowDownLeft size={16}/>}
+                    {direction === "add" ? "Add stock" : "Remove stock"}
+                  </button>
+                ))}
+              </div>
+            )}
+            </div>
+            <Field label="Product & packaging">
+              <PurchaseProduct value={values.variantId}
+                onChange={(variantId: number | string) =>
+                  setValues({ ...values, variantId, targetVariantId: "" })
                 }
               />
             </Field>
-            <Field
-              label="Quantity change"
-              hint="Use a negative value for damage, stock removal, or conversion input."
-            >
-              <input
-                type="number"
-                step=".001"
-                required
+            <Field label={converting ? "Packs to convert" : values.kind === "DAMAGE"
+              ? "Damaged quantity" : removing ? "Quantity to remove" : "Quantity to add"}>
+              <input type="number" min=".001" step=".001" required placeholder="0"
                 value={values.quantity}
-                onChange={(e) =>
-                  setValues({ ...values, quantity: e.target.value })
-                }
-              />
+                onChange={(e) => setValues({ ...values, quantity: e.target.value })} />
             </Field>
-            {values.kind === "CONVERSION" && (
-              <>
-                <Field label="Output product & packaging">
-                  <VariantSelect
-                    value={values.targetVariantId}
-                    onChange={(targetVariantId: number) =>
-                      setValues({ ...values, targetVariantId })
-                    }
-                  />
-                </Field>
-                <Field
-                  label="Output quantity"
-                  hint="Total capacity must equal the input capacity."
-                >
-                  <input
-                    type="number"
-                    min=".001"
-                    step=".001"
-                    value={values.targetQuantity}
-                    onChange={(e) =>
-                      setValues({ ...values, targetQuantity: e.target.value })
-                    }
-                  />
-                </Field>
-              </>
+            {converting && outputs.length > 0 && (
+              <Field label="Output packaging">
+                <select required value={values.targetVariantId} onChange={(e) =>
+                  setValues({ ...values, targetVariantId: e.target.value })}>
+                  <option value="" disabled>Select packaging…</option>
+                  {outputs.map((v: Row) => (
+                    <option key={v.id} value={v.id}>{v.packageSize}</option>
+                  ))}
+                </select>
+              </Field>
             )}
             {chosen && (
-              <div className="stock-preview">
-                <span>
-                  On hand <b>{qty(chosen.stock?.quantity || 0)}</b>
-                </span>
-                <ArrowRight size={17} />
-                <span>
-                  After change{" "}
-                  <b>
-                    {qty(
-                      (chosen.stock?.quantity || 0) +
-                        Math.round(+values.quantity * 1000),
-                    )}
-                  </b>
-                </span>
+              <div aria-live="polite">
+                <div className="adjustment-preview">
+                  <span>On hand<b>{qty(onHand)} {chosen.unit.symbol}</b></span>
+                  <span>Change<b className={delta < 0 ? "negative" : delta > 0 ? "positive" : ""}>
+                    {delta > 0 ? "+" : ""}{qty(delta)} {chosen.unit.symbol}
+                  </b></span>
+                  <span>After change<b>{qty(onHand + delta)} {chosen.unit.symbol}</b></span>
+                </div>
+                {target && !warning && (
+                  <div className="stock-preview">
+                    <span>{target.packageSize} <b>+{qty(output)}</b></span>
+                    <ArrowRight size={17} />
+                    <span>After change <b>{qty((target.stock?.quantity ?? 0) + output)} {target.unit.symbol}</b></span>
+                  </div>
+                )}
+                {warning && <p role="alert" className="adjustment-warning"><AlertTriangle size={16}/>{warning}</p>}
               </div>
             )}
             <Field label="Reason">
               <input
                 required
+                placeholder={values.kind === "DAMAGE" ? "e.g. Leaking container" : converting ? "e.g. Repacked for a customer" : values.kind === "OPENING" ? "e.g. Starting inventory" : "e.g. Physical count correction"}
                 value={values.reason}
                 onChange={(e) =>
                   setValues({ ...values, reason: e.target.value })
@@ -6434,8 +6608,8 @@ function Inventory({ adjustments = false }: any) {
               <Button type="button" onClick={() => setShow(false)}>
                 Cancel
               </Button>
-              <Button kind="primary" disabled={busy}>
-                Record change
+              <Button kind="primary" disabled={busy || !ready}>
+                <Check size={16} /> Record change
               </Button>
             </div>
           </form>
@@ -6475,7 +6649,19 @@ function Reports() {
   const {token,lock,prompt}=usePrivacy();
   const isPrivate=params.name==="Gross profit"||params.name==="Net profit";
   const reportParams=isPrivate?{...params,privacyToken:token}:params;
+  const monthly = params.name === "Monthly sales";
+  const [month, setMonth] = useState("");
+  const validPeriod = !!params.from && !!params.to && params.from <= params.to;
   const generation=useRef(0);
+  function selectMonth(value: string) {
+    if (!/^\d{4}-\d{2}$/.test(value)) return;
+    const [year, number] = value.split("-").map(Number);
+    const day = new Date(year, number, 0).getDate();
+    generation.current++;
+    setMonth(value);
+    setParams({ ...params, from: value + "-01", to: value + "-" + day });
+    setResult(null);
+  }
   async function generate() {
     const current=++generation.current;
     if(isPrivate&&!token)return;
@@ -6490,7 +6676,7 @@ function Reports() {
     if(isPrivate&&!token)setResult(null);
     else generate();
     return ()=>{generation.current++};
-  }, [data.sales,token,params.name]);
+  }, [data.sales,token,params.name,month]);
   return (
     <div className="reports-page">
       <h1>Reports</h1>
@@ -6545,12 +6731,16 @@ function Reports() {
           >
             {isPrivate&&!token ? prompt : <>
             <div className="report-filters">
+              {monthly && <Field label="Full month">
+                <input type="month" value={month} onChange={(e) => selectMonth(e.target.value)} />
+              </Field>}
               <Field label="From date">
                 <input
                   type="date"
                   value={params.from}
                   onChange={(e) => {
                     generation.current++;
+                    setMonth("");
                     setParams({ ...params, from: e.target.value });
                     setResult(null);
                   }}
@@ -6562,15 +6752,21 @@ function Reports() {
                   value={params.to}
                   onChange={(e) => {
                     generation.current++;
+                    setMonth("");
                     setParams({ ...params, to: e.target.value });
                     setResult(null);
                   }}
                 />
               </Field>
-              <Button kind="primary" onClick={generate} disabled={busy}>
+              <Button kind="primary" onClick={generate} disabled={busy || !validPeriod}>
                 <RefreshCw size={16} />
                 Generate report
               </Button>
+              <Button className="report-download" disabled={busy || !validPeriod}
+                onClick={() => run("export", {format:"pdf", report: reportParams}, "PDF report saved").catch(() => {})}>
+                <Download size={16}/> Download PDF
+              </Button>
+              {!validPeriod && <span role="alert" className="negative">Choose a valid date range.</span>}
             </div>
             {result ? (
               <>
@@ -6597,19 +6793,7 @@ function Reports() {
                     <Download size={15} />
                     Excel
                   </Button>
-                  <Button
-                    kind="small"
-                    onClick={() =>
-                      run(
-                        "export",
-                        { format: "pdf", report: reportParams },
-                        "PDF report saved",
-                      ).catch(() => {})
-                    }
-                  >
-                    <FileText size={15} />
-                    PDF
-                  </Button>
+
                 </div>
                 <Table
                   rows={result.rows}
@@ -6891,7 +7075,54 @@ function SecurityDialog({restore,onClose}:{restore:boolean;onClose:()=>void}){
     </form>
   </Modal>
 }
+function BackupHistory({ rows, onClose }: { rows: Row[]; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState("");
+  const [selected, setSelected] = useState<Row | null>(null);
+  const typeName = (value: string) => value === "DRIVE" ? "Drive folder" :
+    value === "PRE_RESTORE" ? "Safety" : titleCase(value);
+  const filtered = rows.filter((r) => (!kind || r.kind === kind) &&
+    [date(r.createdAt), time(r.createdAt), r.path, r.hash, typeName(r.kind)]
+      .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <>
+      <Modal wide title="Backup history" description="Select a filename to see the full path and checksum." onClose={onClose}>
+        <div className="backup-log">
+          <div className="backup-log-tools">
+            <SearchBox aria-label="Search backup history" placeholder="Search by date, file or checksum…"
+              value={query} onChange={setQuery} />
+            <select aria-label="Backup type" value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">All types</option>
+              {Array.from(new Set(rows.map((r) => r.kind as string))).map((k) =>
+                <option key={k} value={k}>{typeName(k)}</option>)}
+            </select>
+            {(query || kind) && <button className="link" onClick={() => { setQuery(""); setKind(""); }}>Reset</button>}
+          </div>
+          <Table key={JSON.stringify([query, kind])} perPage={5} rows={filtered} onRow={setSelected}
+            columns={[
+              {key:"createdAt", label:"Date & time", render:(r: Row) => date(r.createdAt) + " " + time(r.createdAt)},
+              {key:"kind", label:"Type", render:(r: Row) => <Badge>{typeName(r.kind)}</Badge>},
+              {key:"path", label:"File", render:(r: Row) =>
+                <button className="link" title={r.path} aria-haspopup="dialog">{r.path.split(/[\\/]/).pop()}</button>},
+              {key:"size", label:"Size", render:(r: Row) => (r.size / 1024).toFixed(1) + " KB"},
+            ]}
+            empty={{title: rows.length ? "No matching backups" : "No backups yet",
+              text: rows.length ? "Try another search or reset the filters." : "Create your first backup to see it here.", icon:Database}}
+          />
+        </div>
+      </Modal>
+      {selected && <Modal title="Backup details" description={typeName(selected.kind) + " · " + date(selected.createdAt) + " " + time(selected.createdAt)} onClose={() => setSelected(null)}>
+        <strong>File location</strong>
+        <p className="backup-log-value">{selected.path}</p>
+        <strong>SHA-256 checksum</strong>
+        <p className="backup-log-value">{selected.hash}</p>
+        <Button onClick={() => setSelected(null)}><ChevronLeft size={16}/> Back to history</Button>
+      </Modal>}
+    </>
+  );
+}
 function Preferences() {
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [security,setSecurity]=useState<"password"|"restore"|null>(null);
   const { data: d, run, busy, fmt, can } = useApp();
   const [tab, setTab] = useState(can("settings") ? "store" : "backup"),
@@ -7149,113 +7380,54 @@ function Preferences() {
       )}
       {tab === "backup" && (
         <>
+          <div className="recovery-banner">
+            <Database size={26} />
+            <div aria-live="polite">
+              <strong>{d.recovery?.recoveryMessage || "Daily backups while PaintPro is running"}</strong>
+              <p>Keep the store database (.db) and the project source (.zip) together. The ZIP is saved once per build.</p>
+            </div>
+            <Button onClick={() => setHistoryOpen(true)}><Clock size={16}/> View history ({d.backups.length})</Button>
+            <Button kind="primary" disabled={busy}
+              onClick={() => run("backup", {}, "").catch(() => {})}>
+              {busy ? "Working…" : d.recovery?.driveFolder ? "Back up to both" : "Back up now"}
+            </Button>
+          </div>
+          {historyOpen && <BackupHistory rows={d.backups} onClose={() => setHistoryOpen(false)} />}
           <div className="backup-cards">
-            <Section
-              title="Keep your work protected"
-              subtitle="A verified SQLite backup is created automatically each day the app runs."
-            >
-              <div className="backup-icon">
-                <Database size={42} />
-              </div>
-              <p className="pad muted">
-                Backups use a consistent SQLite snapshot and an integrity check.
-                A SHA-256 checksum is recorded in the history.
-              </p>
+            <Section title="Local computer" subtitle="Daily and manual backups">
+              <p className="path-display">{d.recovery?.local || s.backupDirectory || "PaintPro application data / backups"}</p>
               <div className="backup-actions">
-                <Button
-                  kind="primary"
-                  disabled={busy}
-                  onClick={() =>
-                    run("backup", {}, "Verified backup created").catch(() => {})
-                  }
-                >
-                  <Database size={16} />
-                  Back up now
-                </Button>
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    run("backup", { usb: true }, "Backup saved").catch(() => {})
-                  }
-                >
-                  <Download size={16} />
-                  Save to USB / folder
+                {can("settings") && <Button disabled={busy}
+                  onClick={() => run("backupDirectory", {}, "Local folder updated").catch(() => {})}>
+                  Choose local folder
+                </Button>}
+                <Button disabled={busy} onClick={() => run("backup", {usb:true}, "Database exported").catch(() => {})}>
+                  <Download size={16}/> Export .db
                 </Button>
               </div>
+              <p className="pad muted">Keeps the latest {s.backupRetention || 30} managed database snapshots in this folder.</p>
             </Section>
-            <Section title="Backup location & restore">
-              <p className="path-display">
-                {s.backupDirectory ||
-                  "Default: Windows application data / PaintPro / backups"}
-              </p>
-              {can("settings") && (
-                <div className="backup-actions">
-                  <Button
-                    onClick={() =>
-                      run(
-                        "backupDirectory",
-                        {},
-                        "Backup directory updated",
-                      ).catch(() => {})
-                    }
-                  >
-                    Choose backup folder
-                  </Button>
-                  <Button
-                    kind="danger"
-                    onClick={()=>setSecurity("restore")}
-                  >
-                    Restore from backup
-                  </Button>
-                </div>
-              )}
-              <p className="pad muted">
-                Restoring replaces current records. PaintPro creates a safety
-                backup before restoring and requires you to sign in again.
-              </p>
+            <Section title="Google Drive" subtitle={d.recovery?.driveFolder ? "Sync managed by Drive for desktop" : "Folder not connected"}>
+              <p className="path-display">{d.recovery?.driveFolder || "Sign in to Google Drive for desktop and choose a private synced folder inside My Drive."}</p>
+              {can("settings") && <div className="backup-actions">
+                <Button disabled={busy} onClick={() => run("backupDirectory", {drive:true}, "").catch(() => {})}>
+                  {d.recovery?.driveFolder ? "Change Drive folder" : "Choose Drive folder"}
+                </Button>
+                {d.recovery?.driveFolder && <Button disabled={busy}
+                  onClick={() => run("backupDirectory", {disconnect:true}, "Future Drive copies stopped").catch(() => {})}>
+                  Disconnect
+                </Button>}
+              </div>}
+              <p className="pad muted">Drive copies stay until you remove them. Check sync in Google Drive before relying on the cloud copy.</p>
             </Section>
           </div>
-          <Section
-            title="Backup history"
-            subtitle="Automatic, manual, and safety backups"
-          >
-            <Table
-              rows={d.backups}
-              columns={[
-                {
-                  key: "createdAt",
-                  label: "DATE",
-                  render: (b: Row) =>
-                    `${date(b.createdAt)} ${time(b.createdAt)}`,
-                },
-                {
-                  key: "kind",
-                  label: "TYPE",
-                  render: (b: Row) => <Badge>{titleCase(b.kind)}</Badge>,
-                },
-                { key: "path", label: "FILE", className: "path-cell" },
-                {
-                  key: "size",
-                  label: "SIZE",
-                  render: (b: Row) => `${(b.size / 1024).toFixed(1)} KB`,
-                },
-                {
-                  key: "hash",
-                  label: "CHECKSUM",
-                  render: (b: Row) => (
-                    <span title={b.hash} className="mono">
-                      {b.hash.slice(0, 12)}…
-                    </span>
-                  ),
-                },
-              ]}
-              empty={{
-                title: "No backups yet",
-                text: "Create your first verified backup now.",
-                icon: Database,
-              }}
-            />
-          </Section>
+          {can("settings") && <div className="recovery-banner">
+            <div><strong>Restore business data</strong>
+              <p>Choose a .db file from either folder. PaintPro saves a safety copy before replacing your records and signing you out.</p>
+            </div>
+            <Button disabled={busy} kind="danger" onClick={() => setSecurity("restore")}>Restore from backup</Button>
+          </div>}
+
         </>
       )}
       {tab === "audit" && (

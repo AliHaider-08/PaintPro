@@ -1,7 +1,9 @@
+import { archiveHash } from "./project-backup.mjs";
 import { spawn } from "node:child_process";
 import { build } from "esbuild";
 import { createServer } from "vite";
 await build({
+  define: { PAINTPRO_ARCHIVE_HASH: JSON.stringify(archiveHash) },
   entryPoints: ["electron/main.ts", "electron/preload.ts"],
   outdir: "dist-electron",
   outExtension: { ".js": ".cjs" },

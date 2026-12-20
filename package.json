@@ -69,6 +69,7 @@
       "node_modules/**"
     ],
     "extraResources": [
+      { "from": ".data/paintpro-project.zip", "to": "paintpro-project.zip" },
       {
         "from": "prisma/migrations",
         "to": "migrations"

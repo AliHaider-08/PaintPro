@@ -1,6 +1,6 @@
 import { normal, sameShade, productName } from "./shades";
 import { orderedCategories } from "./store-categories";
-import { fixedSizes } from "./category-sizes";
+import { convertedQuantity, fixedSizes } from "./category-sizes";
 import {
   returnValues,
   invoiceLineValues,
@@ -204,9 +204,9 @@ export class StoreService {
       for (const [key, value] of Object.entries({
         shopName: p.shopName,
         currency: p.currency,
-        address: "Shewa Adda Mardan Swabi Road",
+        address: "Bin IQBAL Plaza Near Faisal Bank Shewa Adda Swabi",
         paperSize: "A4",
-        phone: "03146853300",
+        phone: "03146954300 / 03285819705",
         logo: "",
         receiptFooter: "Thank you for your business.",
         allowNegativeStock: "false",
@@ -219,6 +219,7 @@ export class StoreService {
         ["Bucket", "bucket", "volume"],
         ["Piece", "pc", "count"],
         ["Kilogram", "kg", "mass"],
+        ["Feet", "ft", "length"],
       ])
         await tx.unit.create({ data: { name, symbol, dimension } });
       for (const name of ["Cash", "Bank", "Card"])
@@ -609,7 +610,7 @@ export class StoreService {
           .object({
             name: text,
             symbol: text,
-            dimension: z.enum(["volume", "mass", "count"]),
+            dimension: z.enum(["volume", "mass", "count", "length"]),
           })
           .parse(values);
         break;
@@ -620,10 +621,8 @@ export class StoreService {
             type: z
               .enum(["Retail", "Wholesale", "Contractor", "Painter"])
               .default("Retail"),
-            creditLimit: amount.default(0),
           })
           .parse(values);
-        parsed.creditLimit = m(parsed.creditLimit);
         parsed.openingBalance = m(parsed.openingBalance);
         break;
       case "supplier":
@@ -728,9 +727,8 @@ export class StoreService {
           ? await tx.customer.findUniqueOrThrow({ where: { id: recordId } })
           : null;
         assert(
-          parsed.creditLimit === (old?.creditLimit || 0) &&
-            parsed.openingBalance === (old?.openingBalance || 0),
-          "A manager must change credit limits and opening balances",
+          parsed.openingBalance === (old?.openingBalance || 0),
+          "A manager must change opening balances",
         );
       }
       if (
@@ -938,7 +936,7 @@ export class StoreService {
       discount: number;
       payment: z.infer<typeof paymentSchema>;
     },
-    customer: { id: number; creditLimit: number } | null,
+    customer: { id: number } | null,
     items: Row[],
   ) {
     const subtotal = sum(items, "total"),
@@ -954,13 +952,6 @@ export class StoreService {
       customer || paid === total,
       "Select a customer for a credit or partial sale",
     );
-    if (total > paid && customer) {
-      const outstanding = await this.partyBalance(tx, "customer", customer.id);
-      assert(
-        outstanding + total - paid <= customer.creditLimit,
-        "This sale exceeds the customer credit limit",
-      );
-    }
     // Keep legacy invoice references intact. Include hidden and returned sales.
     const [sequence] = await tx.$queryRaw<{last:bigint}[]>`
       SELECT COALESCE(MAX(CAST(number AS INTEGER)), 0) AS last FROM sales
@@ -1356,7 +1347,10 @@ export class StoreService {
     const p = z
       .object({
         variantId: id,
-        quantity: z.coerce.number().finite().min(-1e8).max(1e8),
+        quantity: z.coerce.number().finite().refine(
+          value => quantity.safeParse(Math.abs(value)).success,
+          "Enter a nonzero quantity with up to three decimal places",
+        ),
         reason: text,
         kind: z
           .enum(["ADJUSTMENT", "DAMAGE", "OPENING", "CONVERSION"])
@@ -1396,9 +1390,7 @@ export class StoreService {
           "Convert packaging of the same product and measurement dimension",
         );
         assert(
-          Math.abs(
-            -delta * v.capacity - q(p.targetQuantity) * target.capacity,
-          ) <= 1,
+          convertedQuantity(-delta, v.capacity, target.capacity) === q(p.targetQuantity),
           "Input and output capacities must match",
         );
         const out = q(p.targetQuantity);

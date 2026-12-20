@@ -175,6 +175,64 @@ try {
   await page.getByRole("heading", { level: 1, name: "Products" }).waitFor();
   await page.getByText("QA Paint", { exact: true }).first().waitFor();
   await home();
+  await page.locator(".sidebar").getByText("Stock Adjustments", { exact: true }).first().click();
+  for (const [label, expected] of [
+    ["Record damage", 8000],
+    ["Adjust quantity", 6000],
+    ["Opening stock", 8000],
+  ]) {
+    await page.locator(".change-buttons button").filter({ hasText: label }).click();
+    const form = page.locator("form").filter({ hasText: "Movement type" });
+    await form.getByRole("combobox", { name: "Product & packaging" }).fill("QA Paint");
+    await form.getByRole("option", { name: /QA Paint/ }).first().click();
+    if (label === "Adjust quantity")
+      await form.getByRole("button", { name: "Remove stock" }).click();
+    await form.locator("input").last().fill("QA adjustment");
+    const amount = form.locator("input[type=number]");
+    const save = form.getByText("Record change");
+    if (label === "Record damage") {
+      await amount.fill("11");
+      assert(await save.isDisabled());
+    }
+    await amount.fill("2");
+    await save.click();
+    await form.waitFor({ state: "hidden" });
+    assert.equal((await call("snapshot")).variants[0].stock.quantity, expected);
+  }
+  for (const [section, invoice] of [
+    ["Suppliers", state.purchases[0]],
+    ["Customers", state.sales[0]],
+    ["Udhaar & Loans", state.sales[0]],
+  ]) {
+    await page.locator(".sidebar").getByText(section, { exact: true }).first().click();
+    if (section === "Customers") {
+      await page.locator(".customer-directory .page-toolbar .primary").click();
+      const type = page.getByRole("dialog").getByLabel("Customer type");
+      assert.equal(await page.getByLabel("Credit limit").count(), 0);
+      assert.equal(await type.inputValue(), "Normal customer");
+      assert.equal(await type.isEditable(), false);
+      await page.keyboard.press("Escape");
+    }
+    await page.getByRole("button", { name: "Statement", exact: true }).first().click();
+    const link = page.getByRole("button", { name: invoice.number, exact: true });
+    if (section !== "Suppliers") {
+      const items = page.getByRole("table", { name: "Items bought on invoice " + invoice.number });
+      await items.getByText(invoice.items[0].description, {exact:true}).waitFor();
+      const cells = await items.getByRole("cell").allTextContents();
+      assert.equal(cells[1], "2");
+      assert.match(cells[2], /150\.00/);
+      assert.match(cells[3], /300\.00/);
+      if (section === "Udhaar & Loans")
+        await page.getByRole("dialog").screenshot({path:path.join(directory,"customer-statement.png")});
+    }
+    await link.click();
+    const details = page.getByRole("dialog", { name: invoice.number, exact: true });
+    await details.waitFor();
+    assert((await details.innerText()).includes(invoice.items[0].description));
+    await details.getByText("Back to statement").click();
+    assert(await link.isVisible());
+    await page.keyboard.press("Escape");
+  }
   await call("logout");
   await page.reload();
   await page.locator("input[name=username]").fill("cashier");

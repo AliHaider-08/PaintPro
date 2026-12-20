@@ -7,7 +7,7 @@
 3. Add categories. Enter the product name and optional brand under Products, then add each packaging size separately.
 4. Enter purchase cost, retail and wholesale prices, and minimum stock for each packaging variant.
 5. Set actual package capacity in the unit's base measurement. A 20-liter bucket has capacity 20; a 16-liter bucket has capacity 16. Never use the word “bucket” as a capacity assumption.
-6. Create suppliers and customers. Enter opening balances once. Set a customer's credit limit before making credit sales; zero permits only fully paid sales. Add staff with the appropriate roles.
+6. Create suppliers and customers. Enter opening balances once. Select a registered customer for Udhaar or partial payments. Walk-in sales require full payment. Add staff with the appropriate roles.
 
 ## Buying multiple shades
 
@@ -21,10 +21,10 @@ Use **Reports → Colour-wise inventory** to see current counts by shade and pac
 
 In **New purchase → New product & pack**, select a category and fill only the rows you need. Brush and roller widths are labels. A 2 inch brush counts as one piece. A 500 ml pack is recorded as 0.5 L and a 250 g pack as 0.25 kg. Check the actual label before purchase.
 
-For suggested sizes, use **Add size** if your brand has another pack. Enter its label, capacity, unit and prices. Saved sizes appear when you choose the same product, brand and shade again. In Products, type a custom size or choose a suggestion. The fixed Paint, Paint Oil, Distemper and Sheet lists remain unchanged.
+For suggested sizes, use **Add size** if your brand has another pack. Enter its label, capacity, unit and prices. Saved sizes appear when you choose the same product, brand and shade again. In Products, type a custom size or choose a suggestion. The fixed Paint, Paint Oil, Distemper and WetherSheet lists remain unchanged.
 
 
-In Categories, open a category, then select **Add package** for an existing product. Paint and Oil offer Gallon, Quarter and Pound. Distemper and Sheet offer Bucket, Gallon and Quarter. Choose the unit and enter the actual capacity printed on the pack. Save each size separately with its own prices and stock. Purchases and Point of Sale use these same packs.
+In Categories, open a category, then select **Add package** for an existing product. Paint and Paint Oil offer Bucket, Gallon, Quarter and Pound. Distemper and WetherSheet offer Bucket, Gallon and Quarter. Choose the unit and enter the actual capacity printed on the pack. Save each size separately with its own prices and stock. Purchases and Point of Sale use these same packs.
 
 ## Quantities and money
 
@@ -95,9 +95,9 @@ A reversal corrects recorded books; it does not initiate an actual bank/card ref
 
 ## Inventory control
 
-Inventory shows stock, minimum levels and valuation. Open a ledger to inspect its permanent movement history. Use Stock Adjustments for opening stock, manual corrections, damage or package conversion. Use a negative quantity for removals and damage, and explain each change.
+Inventory shows stock, minimum levels and valuation. Open a ledger to inspect its permanent movement history. In **Stock Adjustments**, enter positive quantities and give a reason. Choose **Record damage** to deduct damaged goods. For a manual correction, choose **Adjust quantity** and select **Add stock** or **Remove stock**. Use **Opening stock** for initial inventory.
 
-For conversion, select input and output variants of the same product and dimension. The input quantity must be negative, and output positive. Their total capacities must match. Cost moves with the converted material.
+Choose **Convert packs**, select the source pack, enter the number of packs to convert and select the output packaging. PaintPro calculates the output for the same product and measurement dimension. For example, one 4 L gallon yields four 1 L quarters. The output must be exact within three decimal places. Review both balances before selecting **Record change**. Cost moves with the converted material.
 
 Completed transactions cannot be physically deleted. Correct a mistaken sale or purchase with a linked return and a new transaction. Correct inventory counts with an explanatory ledger entry.
 
@@ -114,6 +114,8 @@ Choose a report and a valid date range, then Generate report. Export to PDF or E
 Gross profit is net sales after returns less historical cost of goods sold. Net profit also subtracts operating expenses and damaged stock losses. Credit collections and supplier settlements are cash movements, not fresh revenue or expenses.
 
 ## Backup and recovery
+
+Save open forms and finish any cashier sale before closing the main window. Choose **Back up and close** to create a fresh backup and close both windows, or **Cancel** to keep working. Closing just the cashier window leaves the main store running. If verification or a configured folder copy fails, PaintPro stays open. Check Settings → Backup & restore, correct the problem and try closing again. The prompt starts after store setup. A power failure or forced termination can bypass it.
 
 PaintPro makes a verified daily backup while running. Use Settings → Backup & restore for a manual backup, external/USB copy, backup directory and history. Managed retention applies to the automatic/manual files generated in that folder; separately chosen USB files and pre-restore safety backups are retained.
 
@@ -162,3 +164,19 @@ Creating or editing a cashier and restoring a backup require the current adminis
 Each window signs out after 15 minutes without keyboard, pointer or wheel input. Locking Windows or putting it to sleep signs out all windows. Save any open work first. Unsaved carts and forms are cleared. Remember me stores only the username.
 
 The database and backups contain business data and password hashes. Limit access to the Windows account and backup files. Store copies on protected drives. Backups restore the credentials from the time the backup was made.
+
+## Local and Google Drive backups
+
+Open Settings → Backup & restore. Choose a local folder on this PC. Back up now writes a checked store database and a project source ZIP. Automatic backups run daily while PaintPro is open. Export .db saves only a database snapshot.
+
+While PaintPro is running, it checks every minute for a missing daily backup and rechecks the latest managed snapshot and project ZIP every 15 minutes. Verification does not capture new transactions. Use Back up now after important changes and before closing the store. A damaged snapshot is preserved for investigation and PaintPro creates a replacement from the current store.
+
+If the footer says “Backup needs attention”, open Settings → Backup & restore. Check free space and folder access. If local storage is unavailable, export a .db to a separate protected drive. PaintPro retries incomplete copies every five minutes while running. A conflicting file with different contents is left intact. Choose a new empty private folder if a conflict persists. A history entry records an earlier operation and does not guarantee that the file still exists.
+
+After a restore, the local folder setting stays with this computer. The safety copy is in the default backups folder inside the PaintPro application data directory. Automatic cleanup only removes unchanged managed snapshots recorded by this store after the configured copies succeed. Keep track of space used by safety copies, older ZIPs and external copies separately.
+
+To enable Google Drive later, sign in to Google Drive for desktop on this computer. Create a private PaintPro Backups folder under My Drive. Choose Drive folder in PaintPro, select that folder and confirm. This creates the first copy immediately. Check upload completion in Google Drive for desktop. The app verifies the folder copy only. A disconnected folder triggers retries for the latest backup while PaintPro is open. Disconnect stops future copies and leaves existing files in place.
+
+Keep both folders private. The database contains business and account records. Files are not separately encrypted by PaintPro. Local retention applies to managed database snapshots. Review Drive storage and project ZIPs separately.
+
+For recovery, make the .db available locally, use Restore from backup and confirm with the admin password. Sign in with the restored credentials. Check the backup destinations after restoring. The ZIP is for rebuilding the software and includes RECOVERY.txt. It excludes secrets, installed dependencies, generated binaries and temporary files.

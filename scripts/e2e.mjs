@@ -119,8 +119,11 @@ try {
     const dialog = page.getByRole("dialog");
     for (const [label, value] of Object.entries(values))
       await dialog.getByLabel(label, { exact: true }).fill(String(value));
-    if (values.Name === "QA Customer")
-      await dialog.getByLabel("Customer type").selectOption("Wholesale");
+    if (values.Name === "QA Customer") {
+      const type = dialog.getByLabel("Customer type");
+      assert.equal(await type.inputValue(), "Normal customer");
+      assert.equal(await type.isEditable(), false);
+    }
     await dialog.getByRole("button", { name: "Save changes" }).click();
     await dialog.waitFor({ state: "hidden" });
   }
@@ -182,7 +185,6 @@ try {
   await modal.waitFor({ state: "hidden" });
   await addMaster("Customers", "Add customer", {
     Name: "QA Customer", Phone: "03001234560",
-    "Credit limit": 10000,
   });
   const customerSearch = page.getByLabel("Search customers", {exact:true});
   await customerSearch.fill("unknown");
@@ -269,7 +271,7 @@ try {
     .locator(".cart")
     .getByLabel("Customer", { exact: true })
     .selectOption(String(customer.id));
-  assert.equal(customer.type, "Wholesale");
+  assert.equal(customer.type, "Retail");
   assert.equal(
     await page
       .getByRole("button", { name: /(Retail|Wholesale) Pricing/i })
@@ -305,14 +307,17 @@ try {
     .getByText(/Partial payment/)
     .waitFor();
   const bill = page.frameLocator('iframe[title="Invoice"]');
-  await bill.getByText("Shewa Adda Mardan Swabi Road").waitFor();
-  await bill.getByText("03146853300").waitFor();
+  await bill.getByText("Bin IQBAL Plaza Near Faisal Bank Shewa Adda Swabi").waitFor();
+  for (const phone of ["03146954300", "03285819705"])
+    await bill.getByText(phone).getByRole("img", {name:"WhatsApp"}).waitFor();
   await bill.getByText("Invoice No. 01").waitFor();
   await bill.getByText("Udhaar Receipt").waitFor();
   await bill.getByText("Adnan Paint Store", { exact: true }).waitFor();
   await bill.locator(".watermark").waitFor();
   await page.screenshot({ path: path.join(directory, "invoice.png") });
-  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.locator(".pos-search input:focus").waitFor();
+  await page.getByText("Your cart is empty", {exact:true}).waitFor();
   state = await bridge("snapshot");
   assert.equal(state.sales.length, 1);
   assert.equal(state.sales[0].mode, "Retail");
@@ -415,11 +420,23 @@ try {
       await reports.locator(".report-summary").waitFor();
       assert.equal(await reports.locator("nav button").count(), 19);
       await reports.getByRole("button", {name:"Excel", exact:true}).waitFor();
-      await reports.getByRole("button", {name:"PDF", exact:true}).waitFor();
+      await reports.getByRole("button", {name:"Download PDF", exact:true}).waitFor();
       await page.screenshot({path:path.join(directory,"reports.png")});
       await reports.getByRole("button",{name:"Colour-wise inventory"}).click();
       await reports.locator(".report-summary").waitFor();
       await reports.getByRole("button", {name:"Monthly sales"}).click();
+      await reports.getByLabel("Full month").fill("2024-02");
+      assert.equal(await reports.getByLabel("From date").inputValue(), "2024-02-01");
+      assert.equal(await reports.getByLabel("To date").inputValue(), "2024-02-29");
+      await app.evaluate(({ dialog }, dir) => {
+        dialog.showSaveDialog = async (_, options) => ({
+          canceled: false, filePath: dir + "/" + options.defaultPath,
+        });
+      }, directory);
+      await reports.getByRole("button", {name:"Download PDF"}).click();
+      await page.getByText("PDF report saved", {exact:true}).waitFor();
+      const monthlyPdf = await fs.readFile(path.join(directory, "Monthly-sales-2024-02.pdf"));
+      assert.equal(monthlyPdf.subarray(0,4).toString(), "%PDF");
       await reports.getByLabel("From date").fill("2020-01-01");
       await reports.getByRole("button", {name:"Generate report"}).click();
       await reports.locator(".report-summary").getByText(/2020-01-01/).waitFor();
@@ -672,6 +689,9 @@ try {
   assert.equal((await adminCall("snapshot")).sales[0].userId, cashier.user.id);
   assert.equal(await page.getByLabel("Invoice paper size").inputValue(), "80");
   assert.deepEqual(errors, []);
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 0 });
+  });
   await app.close();
   app = null;
   app = await electron.launch({
@@ -779,10 +799,9 @@ try {
   assert.equal(await stockNow(), startingStock + 3000);
   await goto("Stock Adjustments");
   await page.getByRole("button", { name: "Record damage" }).click();
-  await modal
-    .getByLabel("Input product & packaging")
-    .selectOption(String(v.id));
-  await modal.getByLabel("Quantity change").fill("-2");
+  await modal.getByRole("combobox", { name: "Product & packaging" }).fill("Updated Interior");
+  await modal.getByRole("option", { name: /Updated Interior Paint/ }).first().click();
+  await modal.getByLabel("Damaged quantity").fill("2");
   await modal.getByLabel("Reason").fill("Damaged tins");
   await modal.getByRole("button", { name: "Record change" }).click();
   await modal.waitFor({ state: "hidden" });
@@ -951,15 +970,22 @@ try {
   await page.screenshot({path:path.join(directory,"brushes.png")});
   await editor.getByRole("button",{name:"Add size",exact:true}).click();
   await packField("Custom 1 pack size").fill("3.5 inch");
-  await sizeCategory.selectOption({label:"Paint Remover"});
+  await sizeCategory.selectOption({label:"Paint Spray"});
   assert.equal(await packField("500 ml capacity").inputValue(),"0.5");
   assert.equal(await packField("500 ml unit").locator("option:checked").innerText(),"L");
   assert.equal(await packField("500 ml quantity").inputValue(),"");
   assert.equal(await packField("Custom 1 pack size").count(),0);
+  for (const label of ["Undercoat Primer", "Paint Remover"]) {
+    await sizeCategory.selectOption({label});
+    await packField("Quarter quantity").waitFor();
+    await packField("Gallon quantity").waitFor();
+    assert.equal(await packField("500 ml quantity").count(),0);
+    assert.equal(await packField("Bucket quantity").count(),0);
+  }
   await editor.getByLabel("Product name").fill("Paint Remover");
-  await packField("500 ml quantity").fill("4");
-  await packField("500 ml purchase price").fill("300");
-  await packField("500 ml selling price").fill("400");
+  await packField("Quarter quantity").fill("4");
+  await packField("Quarter purchase price").fill("300");
+  await packField("Quarter selling price").fill("400");
   await page.screenshot({path:path.join(directory,"remover.png")});
   await editor
     .getByLabel("Category", { exact: true })
@@ -1034,7 +1060,7 @@ try {
   await page.locator(".product-card").filter({hasText:"Gallon"}).click();
   await page.locator(".add-pos-customer").click();
   await editor.getByLabel("Name", { exact: true }).fill("Credit customer");
-  await editor.getByLabel("Credit limit").fill("500");
+  assert.equal(await editor.getByLabel("Credit limit").count(), 0);
   await click("Save changes");
   await click("Process Sale");
   await click("Udhaar / Partial");
@@ -1053,6 +1079,8 @@ try {
     .filter({ hasText: "Credit customer" });
   await creditRow.getByText("120.00", { exact: false }).first().waitFor();
   await creditRow.getByRole("button", { name: "Statement" }).click();
+  await editor.getByRole("table", { name: /Items bought on invoice/ })
+    .getByText(/Direct enamel.*Gallon/).waitFor();
   await editor.getByText((await bridge("snapshot")).sales[0].number,{exact:true}).first().waitFor();
   await page.keyboard.press("Escape");
   await goto("Point of Sale");
@@ -1128,8 +1156,20 @@ try {
   const cleaned = await bridge("snapshot");
   assert(!cleaned.products.some(p=>p.name==="QA Unused"));
   assert(!cleaned.categories.some(c=>c.name==="QA Disposable"));
+  await goto("Stock Adjustments");
+  await page.getByRole("button", {name:/Convert packs/}).click();
+  await editor.getByRole("combobox", {name:"Product & packaging"}).fill("Direct enamel");
+  await editor.getByRole("option", {name:/Direct enamel.*Gallon/}).click();
+  await editor.getByLabel("Packs to convert").fill("1");
+  await editor.getByLabel("Output packaging").selectOption({label:"Quarter"});
+  await editor.getByLabel("Reason").fill("Repack a four-litre gallon");
+  const gallonsBefore = await directStock();
+  await editor.getByRole("button", {name:"Record change"}).click();
+  await editor.waitFor({state:"hidden"});
+  assert.equal(await directStock(), gallonsBefore - 1000);
+  assert.equal((await bridge("snapshot")).variants.find(v=>v.product.shadeCode==="SB-103" && v.packageSize==="Quarter").stock.quantity,6000);
   const paintCategory = afterReturn.categories.find((c) => c.name === "Paint");
-  const sheetCategory = afterReturn.categories.find((c) => c.name === "Sheet");
+  const sheetCategory = afterReturn.categories.find((c) => c.name === "WetherSheet");
   for (const category of [paintCategory, sheetCategory])
     await bridge("saveMaster", {
       entity: "product",
@@ -1146,6 +1186,7 @@ try {
   const size = editor.getByLabel("Package size / label", { exact: true });
   assert.deepEqual(await size.locator("option").allTextContents(), [
     "Select size",
+    "Bucket",
     "Gallon",
     "Quarter",
     "Pound",
@@ -1160,7 +1201,7 @@ try {
   );
   await editor
     .getByLabel("Product", { exact: true })
-    .selectOption({ label: "Size test Sheet" });
+    .selectOption({ label: "Size test WetherSheet" });
   assert.deepEqual(await size.locator("option").allTextContents(), [
     "Select size",
     "Bucket",
@@ -1176,7 +1217,7 @@ try {
   assert(
     (await bridge("snapshot")).variants.some(
       (v) =>
-        v.product.name === "Size test Sheet" &&
+        v.product.name === "Size test WetherSheet" &&
         v.packageSize === "Bucket" &&
         v.capacity === 20000,
     ),
@@ -1251,5 +1292,10 @@ try {
   console.error("Artifacts:", directory);
   process.exitCode = 1;
 } finally {
-  if (app) await app.close();
+  if (app) {
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 0 });
+    });
+    await app.close();
+  }
 }

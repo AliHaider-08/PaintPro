@@ -1,4 +1,4 @@
-# PaintPro 1.0.27
+# PaintPro 1.0.31
 
 Offline paint store management and POS for Windows 10/11 x64, developed by **Devzone System**.
 
@@ -26,7 +26,7 @@ The React interface must run inside Electron. Opening the Vite URL in a normal b
 npm run dist
 ```
 
-The NSIS installer is written to `release/PaintPro Setup 1.0.27.exe`. The unpacked application is `release/win-unpacked/PaintPro.exe`. The build includes the SQLite query engine and migration files; installation and operation require no external server. Internet is required only when installing build dependencies or downloading packaging tools for the first time.
+The NSIS installer is written to `release/PaintPro Setup 1.0.31.exe`. The unpacked application is `release/win-unpacked/PaintPro.exe`. The build includes the SQLite query engine and migration files; installation and operation require no external server. Internet is required only when installing build dependencies or downloading packaging tools for the first time.
 
 The generated installer is unsigned. Apply your organization's Windows code-signing certificate before commercial distribution. Signing credentials are deliberately not included in the source.
 
@@ -41,7 +41,7 @@ Use **Settings → Quick guide** for the in-app introduction, and [the operator 
 - Database-driven dashboard, sales trends, stock alerts, and outstanding balances.
 - Products, brands, categories, images, name and brand search, packaging variants, configurable units and capacities, and customer prices.
 - Stock balances and permanent movement ledgers, opening stock, damage, adjustments, and capacity-checked package conversions.
-- Retail and wholesale POS, discounts with permission checks, partial and credit sales with credit limits, cash/bank/card payment accounts, invoice previews and reprints.
+- Retail and wholesale POS, discounts with permission checks, partial and credit sales for registered customers, cash/bank/card payment accounts, invoice previews and reprints.
 - Purchases, purchase orders, receiving, weighted average landed costs, suppliers, balances, and settlements.
 - Manual mixing colors, reusable recipes, completed batches, ingredient deductions, historical formulas and costs, saleable batch output and remaining quantities.
 - Customers, suppliers, statements, opening balances, invoice allocations, multiple collections and payments.
@@ -62,6 +62,8 @@ The `PAINTPRO_DATA_DIR` environment variable selects a separate data directory f
 Startup applies versioned SQL migrations transactionally and verifies database integrity. Restore accepts the current schema and supported earlier migration versions. It creates a safety backup, stages and verifies the replacement, applies missing migrations, and commits the swap only after the upgraded database opens successfully. A failed migration rolls back to the previous database. A crash during the swap recovers the previous database on the next launch. Backups from newer or divergent migration histories are rejected.
 
 Backups contain business and credential data. Store them with appropriate Windows file permissions. The database and backup files are not encrypted.
+
+After building, run `node scripts/backup-e2e.mjs` to exercise automatic backup replacement, an unavailable sync folder, verified folder copies, restore through Settings and restart in an isolated Electron store. This uses a simulated Drive folder and does not test cloud upload.
 
 ## Verification
 

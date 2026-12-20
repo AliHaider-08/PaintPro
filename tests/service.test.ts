@@ -1,17 +1,17 @@
-import {categorySizes,packDefaults,fixedSizes} from "../electron/category-sizes";
+import {categorySizes,convertedQuantity,packDefaults,fixedSizes} from "../electron/category-sizes";
 import { previewAmount, stockValue } from "../electron/return-values";
 import { privacyRange } from "../src/privacy-range";
 import { storeCategories } from "../electron/store-categories";
 import { describe, it, expect, afterEach } from "vitest";
 import { initialize } from "../electron/database";
 import { StoreService } from "../electron/service";
-import { backup, restore, verifyBackup } from "../electron/backups";
+import { backup, restore, verifyBackup, publishRecovery, matchesSnapshot, pruneBackups } from "../electron/backups";
 import { report, reportNames } from "../electron/reports";
 import { invoiceHtml } from "../electron/printing";
 import { excelWorkbook } from "../electron/excel";
 import { unzipSync, strFromU8 } from "fflate";
 import path from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readFile, readdir } from "node:fs/promises";
 const services: StoreService[] = [];
 afterEach(async () => {
   await Promise.all(services.splice(0).map((s) => s.db.$disconnect()));
@@ -69,7 +69,7 @@ async function fixture(stock = 20) {
     }),
     customer = await s.saveMaster({
       entity: "customer",
-      values: { name: "Test Customer", creditLimit: 5000 },
+      values: { name: "Test Customer" },
     });
   const account = await s.db.cashAccount.findFirstOrThrow();
   const sale = (quantity = 1, paid = 150, discount = 0) =>
@@ -353,9 +353,13 @@ describe("PaintPro transactional operations", () => {
     expect(await f.s.db.cashTransaction.count()).toBe(0);
     expect((await f.s.snapshot()).variants[0].stock?.quantity).toBe(1000);
   });
-  it("enforces credit limits and disallows anonymous credit", async () => {
+  it("allows Udhaar without a credit limit but disallows anonymous credit", async () => {
     const f = await fixture(100);
-    await expect(f.sale(40, 0)).rejects.toThrow("credit limit");
+    await f.sale(40, 0);
+    expect((await f.s.snapshot()).customers.find(c => c.id === f.customer.id)?.balance).toBe(600000);
+    await f.s.db.customer.update({where:{id:f.customer.id},data:{creditLimit:100}});
+    await f.sale(1, 50);
+    expect((await f.s.snapshot()).customers.find(c => c.id === f.customer.id)?.balance).toBe(610000);
     await expect(
       f.s.sale({
         mode: "Retail",
@@ -471,6 +475,13 @@ describe("PaintPro transactional operations", () => {
     expect(await f.s.db.expense.count()).toBe(0);
     expect(await f.s.partyBalance(f.s.db, "supplier", f.supplier.id)).toBe(0);
   });
+  it("converts only exact pack quantities within the database range", () => {
+    expect(convertedQuantity(1000,4000,1000)).toBe(4000);
+    expect(convertedQuantity(1,1,2)).toBe(0);
+    expect(convertedQuantity(1000,1000,3000)).toBe(0);
+    expect(convertedQuantity(2147483647,2147483647,2147483647)).toBe(2147483647);
+    expect(convertedQuantity(2147483647,2,1)).toBe(0);
+  });
   it("records adjustments, damage, and package conversions using actual capacity", async () => {
     const f = await fixture(0);
     const v = await f.s.saveMaster({
@@ -486,6 +497,9 @@ describe("PaintPro transactional operations", () => {
         openingStock: 2,
       },
     });
+    await expect(f.s.adjustment({
+      variantId: v.id, quantity: -0.0015, kind: "DAMAGE", reason: "Too precise",
+    })).rejects.toThrow("three decimal places");
     await f.s.adjustment({
       variantId: v.id,
       quantity: -1,
@@ -627,10 +641,48 @@ describe("PaintPro transactional operations", () => {
   it("lists the store categories first and preserves custom categories", async () => {
     const f = await fixture();
     const names = (await f.s.snapshot()).categories.map((c) => c.name);
-    expect(storeCategories).toHaveLength(23);
-    expect(names.slice(0, 23)).toEqual(storeCategories);
+    expect(names.slice(0, storeCategories.length)).toEqual(storeCategories);
+    for (const retired of ["Brushes, Rollers & Tools", "Red Oxide Primer", "Synthetic Varnish"])
+      expect(names).not.toContain(retired);
     expect(names).toContain("Test Category");
-    expect(names).toContain("Sheet");
+    expect(names).not.toContain("Sheet");
+    expect(names).not.toContain("Wall Putty");
+    expect(names).not.toContain("Primers & Sealers");
+    for (const oldName of ["Primer", "Primer Interior", "Primer Exterior"])
+      expect(names).not.toContain(oldName);
+    expect(names).toContain("WetherSheet");
+    expect(fixedSizes("WetherSheet")).toEqual(["Bucket", "Gallon", "Quarter"]);
+    const grams = [100, 200, 300, 500, 600, 700, 800, 900, 1000];
+    expect(fixedSizes("Sunehri")).toEqual(grams.map(g => g + " g"));
+    expect(categorySizes("Sunehri").map(size => packDefaults(size))).toEqual(
+      grams.map(g => ({ symbol: "kg", capacity: g / 1000, measured: true })),
+    );
+    for (const [name, sizes] of Object.entries({
+      "Metallic Finish": ["Quarter", "Gallon"],
+      "Matt Finish": ["Quarter", "Gallon"],
+      "Aluminium Paint": ["Pound", "Quarter"],
+      "Sealer": ["Gallon", "Quarter"],
+      "Wall Sealer": ["Gallon", "Quarter"],
+      "Regmal": Array.from({length:10}, (_, i) => `${i+1} ft`),
+      "Chonnatube": ["Piece"],
+      "Stick Roller": ["2 ft", "3 ft"],
+      "Thinners & Solvents": ["Quarter", "Gallon"],
+      "Lacquer": ["Quarter", "Gallon"],
+      "Undercoat Primer": ["Quarter", "Gallon"],
+      "Paint Remover": ["Quarter", "Gallon"],
+      "Interior Primer": ["Gallon", "Quarter", "Bucket"],
+      "Interior Wall Putty": ["Quarter", "Gallon", "Bucket"],
+      "Exterior Wall Putty": ["Quarter", "Gallon", "Bucket"],
+      "Exterior Primer": ["Gallon", "Quarter", "Bucket"],
+      "Aqua Stainmree": ["Gallon", "Quarter"],
+      "SUNRISE Flexi Coat Paint": ["Gallon", "Bucket"],
+      "Varnish": ["Quarter", "Gallon", "Pound"],
+      "Polyurethane Varnish": ["Quarter"],
+    })) {
+      expect(names.filter(n => n === name)).toHaveLength(1);
+      expect(categorySizes(name)).toEqual(sizes);
+      expect(fixedSizes(name)).toEqual(sizes);
+    }
     expect(names).not.toContain("Oil");
     expect(names).not.toContain("Spray Paint");
     expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(
@@ -657,7 +709,7 @@ describe("PaintPro transactional operations", () => {
         entity: "purchaseProduct",
         values: { ...values, packageSize },
       });
-    await expect(add("Bucket")).rejects.toThrow("Choose a package size");
+    await expect(add("Drum")).rejects.toThrow("Choose a package size");
     expect(await f.s.db.product.count({ where: { name: values.name } })).toBe(
       0,
     );
@@ -676,7 +728,7 @@ describe("PaintPro transactional operations", () => {
     const f = await fixture();
     const categories = await f.s.db.category.findMany();
     const units = await f.s.db.unit.findMany();
-    for (const name of ["Paint", "Paint Oil", "Distemper", "Sheet"]) {
+    for (const name of ["Paint", "Paint Oil", "Distemper", "WetherSheet"]) {
       const matches = categories.filter((c) => c.name === name);
       expect(matches).toHaveLength(1);
       const product = await f.s.saveMaster({
@@ -699,7 +751,7 @@ describe("PaintPro transactional operations", () => {
             wholesale: 25,
           },
         });
-      await expect(make(paint ? "Bucket" : "Pound", 40)).rejects.toThrow(
+      await expect(make(paint ? "Drum" : "Pound", 40)).rejects.toThrow(
         "Choose a package size",
       );
       const gallon = await make("Gallon", 100);
@@ -1050,6 +1102,65 @@ describe("PaintPro transactional operations", () => {
       "&lt;test&gt;&amp;",
     );
     expect(strFromU8(archive["xl/worksheets/sheet1.xml"])).not.toContain("<f>");
+  });
+  it("detects same-size damage and retains only verified managed backup files", async () => {
+    const f = await fixture();
+    const dir = path.join(f.directory, "local");
+    await f.s.db.setting.update({where:{key:"backupRetention"},data:{value:"1"}});
+    const old = await backup(f.s, dir);
+    const damaged = await backup(f.s, dir);
+    const bytes = await readFile(damaged.path);
+    bytes[0] ^= 1;
+    await writeFile(damaged.path, bytes);
+    expect(await matchesSnapshot(damaged)).toBe(false);
+    await expect(publishRecovery(f.s, damaged, "missing.zip")).rejects.toThrow("checksum");
+    await pruneBackups(f.s, damaged);
+    expect(await matchesSnapshot(old)).toBe(true);
+    const unrelated = path.join(dir,"paintpro-2000-auto.db");
+    await writeFile(unrelated,"unrelated");
+    const safety = await backup(f.s, dir, undefined, "PRE_RESTORE");
+    const latest = await backup(f.s, dir);
+    await pruneBackups(f.s, latest);
+    expect(await matchesSnapshot(old)).toBe(false);
+    expect(await matchesSnapshot(safety)).toBe(true);
+    expect(await matchesSnapshot(latest)).toBe(true);
+    expect(await readFile(unrelated,"utf8")).toBe("unrelated");
+    expect(await readFile(damaged.path)).toEqual(bytes);
+  });
+  it("exports independently of broken local storage and refuses to overwrite", async () => {
+    const f = await fixture();
+    const dest = path.join(f.directory,"usb.db");
+    const saved = await backup(f.s, f.file, dest);
+    await expect(backup(f.s, f.file, dest)).rejects.toThrow();
+    expect(await matchesSnapshot(saved)).toBe(true);
+    expect((await readdir(f.directory)).some(n=>n.endsWith(".partial"))).toBe(false);
+  });
+  it("keeps a local recovery set offline, retries and restores the Drive copy", async () => {
+    const f = await fixture();
+    await f.sale();
+    const local = path.join(f.directory, "local");
+    const drive = path.join(f.directory, "drive");
+    const archive = path.join(f.directory, "project.zip");
+    await writeFile(archive, "test project");
+    const snap = await backup(f.s, local);
+    await expect(publishRecovery(f.s, snap, archive, drive)).rejects.toThrow();
+    await verifyBackup(snap.path);
+    const zip = (await readdir(local)).find(n => n.endsWith(".zip"))!;
+    expect(await readFile(path.join(local, zip), "utf8")).toBe("test project");
+    await mkdir(drive);
+    await expect(publishRecovery(f.s, snap, archive, local)).rejects.toThrow("separate");
+    await publishRecovery(f.s, snap, archive, drive);
+    await publishRecovery(f.s, snap, archive, drive);
+    expect(await f.s.db.backupLog.count({where:{kind:"DRIVE"}})).toBe(1);
+    const copy = path.join(drive, path.basename(snap.path));
+    expect(await readFile(copy)).toEqual(await readFile(snap.path));
+    expect(await readFile(path.join(drive, zip), "utf8")).toBe("test project");
+    await f.sale();
+    await restore(f.s, copy, f.file, local, f.migrations);
+    expect(await f.s.db.sale.count()).toBe(1);
+    await writeFile(copy, "changed");
+    await expect(publishRecovery(f.s, snap, archive, drive)).rejects.toThrow("checksum");
+    await verifyBackup(snap.path);
   });
   it("verifies backups, restores records, and requires sign-in after restoration", async () => {
     const f = await fixture();
@@ -1824,8 +1935,10 @@ describe("Invoice numbering and payment labels",()=>{
     for(const paid of [0,50,150]){
       const sale=await f.sale(1,paid);
       const html=await invoiceHtml(f.s,sale.id,"A4");
-      expect(html).toContain("Shewa Adda Mardan Swabi Road");
-      expect(html).toContain("03146853300");
+      expect(html).toContain("Bin IQBAL Plaza Near Faisal Bank Shewa Adda Swabi");
+      expect(html).toContain("03146954300");
+      expect(html).toContain("03285819705");
+      expect(html.match(/aria-label="WhatsApp"/g)).toHaveLength(2);
       expect(html).toContain(paid===150?"Cash Bill":"Udhaar Receipt");
       if(paid<150){
         await f.s.payment({kind:"customer",partyId:f.customer.id,invoiceId:sale.id,amount:150-paid,accountId:f.account.id});
@@ -1848,11 +1961,18 @@ describe("Category packaging suggestions",()=>{
     }
     expect(categorySizes(" Brushes ")).toContain("2 inch");
     expect(packDefaults("2 inch")).toMatchObject({symbol:"pc",capacity:1});
+    expect(packDefaults("5 ft", "Regmal")).toEqual({symbol:"ft",capacity:5,measured:true});
+    expect(packDefaults("3 ft", "Stick Roller")).toMatchObject({symbol:"pc",capacity:1});
+    expect(packDefaults("Piece", "Chonnatube")).toMatchObject({symbol:"pc",capacity:1});
     expect(packDefaults("1 L tin")).toMatchObject({symbol:"L",capacity:1});
     expect(packDefaults("400 ml")).toMatchObject({symbol:"L",capacity:0.4});
     expect(packDefaults("250 g")).toMatchObject({symbol:"kg",capacity:0.25});
     expect(packDefaults("20 kg")).toMatchObject({symbol:"kg",capacity:20});
-    expect(fixedSizes("Paint")).toEqual(["Gallon","Quarter","Pound"]);
+    expect(fixedSizes("Paint")).toEqual(["Bucket","Gallon","Quarter","Pound"]);
+    expect(categorySizes("Turpentine")).toContain("10 L");
+    expect(categorySizes("Primer")).toEqual(["Quarter", "Gallon", "Bucket", "1 L", "4 L", "16 L"]);
+    expect(categorySizes("Wall Putty & Fillers")).toContain("40 kg");
+    expect(categorySizes("Roll Buff")).toContain("Piece");
     expect(fixedSizes("Distemper")).toEqual(["Bucket","Gallon","Quarter"]);
     expect(categorySizes("My own category")).toEqual([]);
   });

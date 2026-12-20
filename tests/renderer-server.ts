@@ -110,6 +110,7 @@ export async function startRendererFixture(root: string, directory: string) {
                 "logout",
                 "reverse",
                 "payment",
+                "adjustment",
                 "expense",
               ].includes(action)
             )
