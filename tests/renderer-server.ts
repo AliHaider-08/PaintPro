@@ -5,7 +5,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { initialize } from "../electron/database";
 import { report } from "../electron/reports";
+import { purchaseBillHtml } from "../electron/printing";
 import { StoreService } from "../electron/service";
+export { categorySizes, fixedSizes, packDefaults } from "../electron/category-sizes";
 export async function startRendererFixture(root: string, directory: string) {
   await mkdir(directory, { recursive: true });
   const service = new StoreService(
@@ -22,6 +24,7 @@ export async function startRendererFixture(root: string, directory: string) {
     currency: "PKR",
   });
   await service.login({ username: "admin", password: "qa-password-123" });
+  await service.saveMaster({entity:"category",values:{name:"QA Custom"}});
   const product = await service.saveMaster({
     entity: "product",
     values: { name: "QA Paint", sku: "QA-RENDER" },
@@ -110,6 +113,9 @@ export async function startRendererFixture(root: string, directory: string) {
                 "logout",
                 "reverse",
                 "payment",
+                "purchase",
+                "saveMaster",
+                "invoice",
                 "adjustment",
                 "expense",
               ].includes(action)
@@ -120,7 +126,9 @@ export async function startRendererFixture(root: string, directory: string) {
               data:
                 action === "report"
                   ? await report(service, payload)
-                  : await service.execute(action, payload),
+                  : action === "invoice" && payload.kind === "purchase"
+                    ? await purchaseBillHtml(service, payload.id, payload.format)
+                    : await service.execute(action, payload),
             });
           } catch (e: any) {
             respond(400, { ok: false, error: e.message });

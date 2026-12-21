@@ -1,6 +1,6 @@
 import { normal, sameShade, productName } from "./shades";
 import { orderedCategories } from "./store-categories";
-import { convertedQuantity, fixedSizes } from "./category-sizes";
+import { pricedByPiece, pricedByKg, compatiblePackUnits, convertedQuantity, fixedSizes } from "./category-sizes";
 import {
   returnValues,
   invoiceLineValues,
@@ -216,7 +216,7 @@ export class StoreService {
         await tx.setting.create({ data: { key, value } });
       for (const [name, symbol, dimension] of [
         ["Liter", "L", "volume"],
-        ["Bucket", "bucket", "volume"],
+        ["Balti", "balti", "volume"],
         ["Piece", "pc", "count"],
         ["Kilogram", "kg", "mass"],
         ["Feet", "ft", "length"],
@@ -385,6 +385,12 @@ export class StoreService {
       where: { id: variantId },
       include: { stock: true },
     });
+    if (delta % 1000 !== 0) {
+      const product = await tx.product.findUniqueOrThrow({
+        where: {id:variant.productId}, select:{category:{select:{name:true}}},
+      });
+      assert(!pricedByPiece(product.category?.name, variant.packageSize), "Enter whole pieces for " + product.category?.name + ".");
+    }
     const balance = variant.stock;
     const next = (balance?.quantity || 0) + delta;
     const allow =
@@ -821,6 +827,18 @@ export class StoreService {
           const size = sizes.find(
             (label) => label.toLowerCase() === parsed.packageSize.toLowerCase(),
           );
+          if (size && pricedByPiece(product.category?.name, size)) {
+            const unit = await tx.unit.findUniqueOrThrow({where:{id:parsed.unitId}});
+            assert(unit.symbol === "pc" && parsed.capacity === 1000, product.category?.name + " is sold by the piece.");
+          }
+          if (size === "1 kg" && pricedByKg(product.category?.name)) {
+            const unit = await tx.unit.findUniqueOrThrow({where:{id:parsed.unitId}});
+            assert(unit.symbol === "kg" && parsed.capacity === 1000, "This category must be priced per kilogram.");
+          }
+          if (size === "1 ft" && normal(product.category?.name) === "patta regmal") {
+            const unit = await tx.unit.findUniqueOrThrow({where:{id:parsed.unitId}});
+            assert(unit.symbol === "ft" && parsed.capacity === 1000, "Patta Regmal must be priced per foot.");
+          }
           if (size) parsed.packageSize = size;
           else {
             const existing = recordId
@@ -880,6 +898,30 @@ export class StoreService {
       return { id: result.id };
     });
   }
+  // A quotation only reads the catalogue. It never calls postSale or allocates an invoice number.
+  async estimate(data: unknown) {
+    this.need("sale");
+    const p = saleLinesSchema.extend({
+      mode: z.literal("Retail").default("Retail"),
+      name: z.string().trim().max(120).default(""),
+      discount: amount.default(0),
+      prices: z.array(z.number().int().nonnegative()).max(200),
+    }).strict().parse(data);
+    if (p.discount) this.need("discount");
+    return this.transaction(async tx => {
+      const { customer, items } = await this.saleLines(tx, p, "estimate");
+      assert(items.length === p.prices.length && items.every((item,i)=>item.price===p.prices[i]),
+        "Prices changed. Close the estimate and review the new rates.");
+      const subtotal = sum(items, "total");
+      const discount = m(p.discount);
+      assert(discount <= subtotal, "Discount exceeds the estimate total.");
+      return {
+        customer: customer?.name || p.name || "Walk-in customer",
+        items: items.map(({description,quantity,price,total})=>({description,quantity,price,total})),
+        subtotal, discount, total: subtotal - discount,
+      };
+    });
+  }
   async sale(data: unknown) {
     this.need("sale");
     const p = saleSchema.parse(data);
@@ -894,7 +936,7 @@ export class StoreService {
       return this.postSale(tx, p, customer, items);
     });
   }
-  private async saleLines(tx: Tx, p: z.infer<typeof saleLinesSchema>) {
+  private async saleLines(tx: Tx, p: z.infer<typeof saleLinesSchema>, purpose: "sale" | "estimate" = "sale") {
     assert(
       new Set(p.items.map((i) => i.variantId)).size === p.items.length,
       "Combine duplicate product lines",
@@ -916,14 +958,17 @@ export class StoreService {
       const price =
         customer?.prices.find((x) => x.variantId === v.id)?.price ??
         (p.mode === "Wholesale" ? v.wholesale : v.retail);
+      const units = q(line.quantity);
+      const quoting = purpose === "estimate";
+      if (quoting && pricedByPiece(v.product.category?.name, v.packageSize))
+        assert(units % 1000 === 0, "Enter whole pieces for " + v.product.name + ".");
       items.push({
         variantId: v.id,
-        description: `${productName(v.product)} · ${v.packageSize}`,
-        quantity: q(line.quantity),
+        description: [productName(v.product), quoting && v.product.brand?.name, v.packageSize].filter(Boolean).join(" · "),
+        quantity: units,
         price,
-        cost: v.cost,
-        totalCost: issueCost(v, q(line.quantity)),
-        total: lineTotal(price, q(line.quantity)),
+        ...(quoting ? {} : {cost:v.cost, totalCost:issueCost(v,units)}),
+        total: lineTotal(price, units),
       });
     }
 
@@ -1386,7 +1431,7 @@ export class StoreService {
         assert(
           target.id !== v.id &&
             target.productId === v.productId &&
-            target.unit.dimension === v.unit.dimension,
+            compatiblePackUnits(target.unit, v.unit),
           "Convert packaging of the same product and measurement dimension",
         );
         assert(
@@ -1546,6 +1591,31 @@ export class StoreService {
       );
       await this.audit(tx, "COMPLETE_BATCH", reference, { cost, output });
       return row;
+    });
+  }
+  private async deleteStock(data: unknown) {
+    this.need("inventory");
+    assert(this.user?.role === "Admin", "Only an administrator can delete stock.");
+    const {variantId, expectedQuantity} = z.object({
+      variantId: id, expectedQuantity: z.number().int().nonnegative(),
+    }).parse(data);
+    return this.transaction(async tx => {
+      const pack = await tx.productVariant.findUniqueOrThrow({
+        where: {id: variantId}, include: {stock:true, product:true},
+      });
+      assert(pack.stock && pack.stock.quantity === expectedQuantity,
+        "Stock changed. Refresh Inventory and check the quantity before deleting.");
+      const reference = ref("ADJ");
+      if (expectedQuantity > 0) {
+        const reason = "Stock deleted from Inventory";
+        await tx.stockAdjustment.create({data:{reference,reason,userId:this.user!.id}});
+        await this.move(tx, variantId, -expectedQuantity, pack.cost, "ADJUSTMENT", reference, reason);
+      }
+      await tx.stockBalance.delete({where:{variantId}});
+      await this.audit(tx, "DELETE_STOCK", reference, {
+        variantId, quantity:expectedQuantity, product:pack.product.name, pack:pack.packageSize,
+      });
+      return true;
     });
   }
   private async deleteCatalogItem(data: unknown) {
@@ -2257,6 +2327,8 @@ export class StoreService {
         return this.recipe(payload);
       case "batch":
         return this.batch(payload);
+      case "deleteStock":
+        return this.deleteStock(payload);
       case "deleteCatalogItem":
         return this.deleteCatalogItem(payload);
       case "deleteSale":

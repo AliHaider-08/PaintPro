@@ -16,7 +16,7 @@ await build({
   target: "node22",
   external: ["../generated/prisma"],
 });
-const { startRendererFixture } = createRequire(import.meta.url)(
+const { startRendererFixture, categorySizes, fixedSizes, packDefaults } = createRequire(import.meta.url)(
   path.join(root, ".data/renderer-server.cjs"),
 );
 const fixture = await startRendererFixture(root, directory);
@@ -158,7 +158,60 @@ try {
     page.locator(".sidebar").getByRole("button", { name: "Dashboard" }).click();
   await quick("Add Product");
   await page.getByRole("dialog").waitFor();
+  const categories = (await call("snapshot")).categories.map(c => c.name);
+  const shadeCategories = new Set([
+    "Paint", "Distemper", "Paint Oil", "Paint Spray", "Sunyre", "Interior Primer",
+    "Exterior Primer", "Aqua Stainmree", "Enamel Paint", "Exterior Paint",
+    "Interior Emulsion", "Matt Finish", "Metallic Finish", "Tints & Colorants",
+    "WetherSheet", "QA Custom",
+  ]);
+  const categoryEditor = page.getByRole("dialog").last();
+  const categoryField = name => categoryEditor.getByLabel(name,{exact:true});
+  async function checkCategories(purchase) {
+    const select = categoryField("Category");
+    await select.selectOption({label:"Paint Spray"});
+    await categoryField("Colour").fill("Blue");
+    await categoryField("Shade code").fill("123");
+    if (purchase) await categoryField("250 ml quantity").fill("4");
+    await select.selectOption({label:"Roller"});
+    for (const label of categories) {
+      await select.selectOption({label});
+      for (const field of ["Colour","Shade code","Preview"]) {
+        assert.equal(await categoryField(field).count(), Number(shadeCategories.has(label)), label+" "+field);
+        if (shadeCategories.has(label) && field !== "Preview")
+          assert.equal(await categoryField(field).inputValue(), "", label+" retained "+field);
+      }
+      if (!purchase) continue;
+      const sizes = categorySizes(label);
+      assert.deepEqual(await categoryEditor.locator(".pack-row strong").allTextContents(), sizes, label);
+      assert.equal(await categoryEditor.locator(".pack-custom").count(), Number(!fixedSizes(label).length), label);
+      for (const size of sizes) {
+        const unit = categoryField(size+" unit");
+        const defaults = packDefaults(size,label);
+        assert.equal(await unit.locator("option:checked").innerText(),defaults.symbol,label+" "+size);
+        assert.equal(await unit.isDisabled(),defaults.measured,label+" "+size);
+        assert.equal(await categoryField(size+" quantity").inputValue(),"",label+" "+size);
+      }
+    }
+    if (purchase) {
+      await select.selectOption({label:"QA Custom"});
+      await categoryField("Custom 1 pack size").fill("Box");
+      await categoryEditor.getByRole("button",{name:"Add size",exact:true}).click();
+      await categoryField("Custom 2 pack size").fill("Bag");
+      await select.selectOption({label:"Thinners"});
+      assert.equal(await categoryField("Custom 1 pack size").count(),0);
+    }
+    console.log(purchase ? "Purchases" : "Products", categories.length, "categories checked");
+  }
+  await checkCategories(false);
   await page.keyboard.press("Escape");
+  await page.locator(".sidebar").getByRole("button",{name:"Purchases",exact:true}).click();
+  await page.getByRole("button",{name:"New purchase",exact:true}).click();
+  await categoryField("Supplier").selectOption({label:"QA Supplier"});
+  await categoryEditor.getByRole("button",{name:"New product & pack",exact:true}).click();
+  await checkCategories(true);
+  await page.reload();
+  await home();
   for (const [action, title] of [
     ["New Sale", "Point of Sale"],
     ["View Reports", "Reports"],
@@ -233,6 +286,50 @@ try {
     assert(await link.isVisible());
     await page.keyboard.press("Escape");
   }
+  await page.locator(".sidebar").getByRole("button",{name:"Purchases",exact:true}).click();
+  const purchaseButton = name => page.getByRole("button",{name,exact:true});
+  await purchaseButton("New purchase").click();
+  await purchaseButton("New product & pack").click();
+  await categoryField("Category").selectOption({label:"Paint"});
+  await categoryField("Product name").fill("Silk Emulsion");
+  await categoryField("Colour").fill("Sky Blue");
+  for (const [size,rate] of [["Gallon",400],["Quarter",200],["Balti",800]]) {
+    await categoryField(size+" quantity").fill("2");
+    await categoryField(size+" purchase price").fill(String(rate));
+    await categoryField(size+" selling price").fill(String(rate+100));
+  }
+  await purchaseButton("Add to purchase").click();
+  const bill = page.locator(".purchase-bill");
+  await bill.waitFor();
+  assert.equal(await bill.locator("tbody tr").count(),3);
+  await bill.getByRole("button",{name:/Remove .*Balti/}).click();
+  await bill.getByRole("button",{name:/Edit .*Quarter/}).click();
+  await bill.getByLabel(/Quantity for .*Quarter/).fill("3");
+  await bill.getByLabel(/Rate for .*Quarter/).fill("250");
+  await bill.getByRole("button",{name:/Done editing .*Quarter/}).click();
+  await purchaseButton("Cash").click();
+  assert.equal(await categoryField("Amount paid").inputValue(),"1550.00");
+  await purchaseButton("Udhaar").click();
+  await categoryField("Amount paid").fill("550");
+  const balances = page.locator(".supplier-projection b");
+  const amounts = (await balances.allTextContents()).map(t=>Number(t.replace(/[^0-9.-]/g,"")));
+  assert.equal(amounts[1]-amounts[0],1000);
+  await page.locator(".toast").waitFor({state:"hidden"});
+  await page.setViewportSize({width:1440,height:1250});
+  await page.locator(".purchase-dialog .modal-body").evaluate(el=>el.scrollTop=0);
+  await page.locator(".purchase-dialog").screenshot({path:path.join(directory,"purchase-bill.png")});
+  await page.setViewportSize({width:1366,height:768});
+  await purchaseButton("Receive purchase").click();
+  await purchaseButton("View, print or save PDF").waitFor();
+  const saved = await call("snapshot");
+  assert.equal(saved.suppliers[0].balance,Math.round(amounts[1]*100));
+  assert.equal(saved.purchases[0].outstanding,100000);
+  await purchaseButton("View, print or save PDF").click();
+  const frame = page.frameLocator('iframe[title="Invoice"]');
+  await frame.getByText("Purchase bill · "+saved.purchases[0].number).waitFor();
+  await frame.getByText(/Silk Emulsion/).first().waitFor();
+  assert.ok(await purchaseButton("Save PDF").isEnabled());
+  await page.keyboard.press("Escape");
   await call("logout");
   await page.reload();
   await page.locator("input[name=username]").fill("cashier");
@@ -253,6 +350,28 @@ try {
   assert.equal(await page.locator(".pos-search input:focus").count(), 1);
   await page.locator(".pos-banner").waitFor();
   assert.equal(await page.locator("#discount").count(), 0);
+  // Simulate a running desktop process that predates the estimate command.
+  await page.evaluate(() => {
+    const original = window.paintpro.call;
+    window.paintpro.call = async (action,payload) => {
+      if (action === "estimate") throw new Error("Unknown operation");
+      return original(action,payload);
+    };
+  });
+  await purchaseButton("Estimate").click();
+  await page.locator(".product-card").filter({hasText:"QA Paint"}).first().click();
+  await purchaseButton("Preview estimate").click();
+  await frame.getByText(/ESTIMATE · EST-/).waitFor();
+  await frame.getByText(/QA Paint · 1 L/).waitFor();
+  await frame.getByText("Estimated total").waitFor();
+  assert.ok(await purchaseButton("Print").isEnabled());
+  assert.ok(await purchaseButton("Save PDF").isEnabled());
+  await page.getByLabel("Estimate paper size").selectOption("A5");
+  await frame.getByText(/ESTIMATE · EST-/).waitFor();
+  await page.locator(".estimate-preview").screenshot({path:path.join(directory,"estimate-compatibility.png")});
+  await purchaseButton("Done").click();
+  assert.equal(await page.locator(".cart-line").count(),0);
+  await purchaseButton("Sale").click();
   const denied = await page.evaluate(async () => {
     try {
       await window.paintpro.call("reverse", {

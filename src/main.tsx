@@ -2,7 +2,7 @@ import {normal,productName,sameShade} from "../electron/shades";
 import {privacyPeriods,privacyRange,type PrivacyPeriod} from "./privacy-range";
 import { loanLabel } from "../electron/loan-label";
 import { fitPrintLayout } from "../electron/print-layout";
-import { categorySizes, convertedQuantity, fixedSizes, packDefaults } from "../electron/category-sizes";
+import { pricedByPiece, pricedByKg, compatiblePackUnits, categorySizes, convertedQuantity, fixedSizes, packDefaults, purchaseCapacity } from "../electron/category-sizes";
 import { returnValues, previewAmount, stockValue } from "../electron/return-values";
 import React, {
   useEffect,
@@ -36,6 +36,7 @@ import {
   Tag,
   CircleUserRound,
   CircleDollarSign,
+  Coins,
   Users,
   Banknote,
   Wallet,
@@ -153,7 +154,7 @@ function Empty({
     </div>
   );
 }
-function Modal({ title, description, children, onClose, wide = false }: any) {
+function Modal({ title, description, children, onClose, wide = false, className = "", icon: Icon }: any) {
   const root = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -205,9 +206,10 @@ function Modal({ title, description, children, onClose, wide = false }: any) {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`modal ${wide ? "wide" : ""}`}
+        className={`modal ${wide ? "wide" : ""} ${className}`}
       >
         <header>
+          {Icon && <Icon aria-hidden="true" />}
           <div>
             <h2>{title}</h2>
             {description && <p>{description}</p>}
@@ -1667,12 +1669,6 @@ function fields(entity: string, d: Row): FieldDef[] {
           options: options(d.units),
           required: true,
         },
-        {
-          key: "capacity",
-          label: "Capacity in base units",
-          type: "number",
-          hint: "For example: 20 for a bucket containing 20 liters.",
-        },
         { key: "cost", label: "Purchase cost", type: "number" },
         { key: "retail", label: "Retail price", type: "number" },
         { key: "wholesale", label: "Wholesale price", type: "number" },
@@ -1710,6 +1706,48 @@ function fields(entity: string, d: Row): FieldDef[] {
       return common;
   }
 }
+function hidesShadeFields(categories: Row[], id: string | number) {
+  const name = normal(categories.find(c => c.id === Number(id))?.name);
+  return pricedByPiece(name) || [
+    "brushes", "patta regmal", "chuna", "neel", "gilo",
+    "interior wall putty", "exterior wall putty", "sealer", "wall sealer",
+    "undercoat primer", "red ox", "red ox primer", "red oxide primer",
+    "paint remover", "varnish", "aluminium paint", "aluminium", "chonnatube",
+    "lacquer", "polyurethane varnish", "polythene", "sunrise flexi coat paint",
+    "thinners",
+  ].includes(name);
+}
+// Only new unmeasured labels need clarification. Never guess a stock conversion.
+function usePackMeasure() {
+  const { data } = useApp();
+  const [pending, setPending] = useState<{size:string; unit:string; resolve:(value:number|null)=>void} | null>(null);
+  function ask(size:string, unitId:number|string) {
+    const unit = data.units.find((u:Row)=>u.id===Number(unitId))?.symbol || "base units";
+    if (normal(size) === "balti" && normal(unit) === "balti") return Promise.resolve(1);
+    return new Promise<number|null>(resolve=>setPending({size,unit,resolve}));
+  }
+  function finish(value:number|null) {
+    pending?.resolve(value);
+    setPending(null);
+  }
+  const dialog = pending && createPortal(
+    <Modal title="New pack measurement" description="Enter the amount printed on this pack for stock conversions." onClose={()=>finish(null)}>
+      <form onSubmit={e=>{
+        e.preventDefault();
+        e.stopPropagation();
+        finish(Number(new FormData(e.currentTarget).get("amount")));
+      }}>
+        <Field label={pending.size+" ("+pending.unit+")"}>
+          <input name="amount" type="number" step="0.001" min="0.001" required />
+        </Field>
+        <div className="form-actions">
+          <Button type="button" onClick={()=>finish(null)}>Cancel</Button>
+          <Button type="submit">Continue</Button>
+        </div>
+      </form>
+    </Modal>, document.body);
+  return { ask, dialog };
+}
 function DynamicForm({
   definitions,
   catalog,
@@ -1719,7 +1757,7 @@ function DynamicForm({
   submitLabel = "Save changes",
   children,
 }: any) {
-  const { busy } = useApp();
+  const { busy, data } = useApp();
   const [values, setValues] = useState<Row>(() =>
     Object.fromEntries(
       definitions.map((f: FieldDef) => [
@@ -1735,6 +1773,7 @@ function DynamicForm({
       ]),
     ),
   );
+  const measure = usePackMeasure();
   const productFor = (id: number) =>
     catalog?.products.find((p: Row) => p.id === +id);
   const categoryName = productFor(values.productId)?.category?.name;
@@ -1745,7 +1784,8 @@ function DynamicForm({
     initial.id &&
     +initial.productId === +values.productId &&
     !sizes.includes(initial.packageSize);
-  const visibleFields: FieldDef[] = definitions.map((field: FieldDef) => {
+  const hideShade = values.categoryId && hidesShadeFields(data.categories, values.categoryId);
+  const visibleFields: FieldDef[] = definitions.filter((f: FieldDef) => !hideShade || f.type !== "shade").map((field: FieldDef) => {
     if (!sizes.length) return field;
     if (field.key === "packageSize")
       return {
@@ -1757,32 +1797,24 @@ function DynamicForm({
           ...(legacy ? [initial.packageSize] : []),
         ],
       };
-    if (field.key === "capacity")
-      return {
-        ...field,
-        required: true,
-        hint: "Enter the actual amount per pack in the selected unit.",
-      };
     return field;
   });
   function choose(field: string, value: string) {
     const next = { ...values, [field]: value };
+    if (field === "categoryId" && hidesShadeFields(data.categories, value)) {
+      Object.assign(next, { colour: "", shadeCode: "", swatch: "" });
+    }
     if (catalog && field === "productId") {
       next.packageSize = "";
-      next.capacity = fixedSizes(productFor(+value)?.category?.name).length
-        ? ""
-        : 1;
       next.unitId = catalog.units[0]?.id;
     }
     if (field === "packageSize" && !initial.stock?.quantity && (sizes.length || suggested.length)) {
-      const {symbol, capacity} = packDefaults(value, categoryName);
+      const {symbol} = packDefaults(value, categoryName);
       next.unitId =
         catalog.units.find((u: Row) => u.symbol === symbol)?.id ??
         values.unitId;
-      next.capacity = capacity;
       if (legacy && value === initial.packageSize) {
         next.unitId = initial.unitId;
-        next.capacity = initial.capacity;
       }
     }
     setValues(next);
@@ -1794,7 +1826,17 @@ function DynamicForm({
         e.preventDefault();
         setError("");
         try {
-          await onSubmit(values);
+          if (catalog && "packageSize" in values) {
+            const unchanged = initial.id && +initial.productId === +values.productId &&
+              normal(initial.packageSize) === normal(values.packageSize);
+            const capacity = unchanged || initial.stock?.quantity
+              ? initial.capacity : packDefaults(values.packageSize, categoryName).capacity;
+            const amount = capacity || await measure.ask(values.packageSize, values.unitId);
+            if (amount === null) return;
+            await onSubmit({ ...values, capacity: amount });
+          } else {
+            await onSubmit(values);
+          }
         } catch (e: any) {
           setError(e.message);
         }
@@ -1802,6 +1844,7 @@ function DynamicForm({
     >
       <div className="form-grid">
         {!!suggested.length && <datalist id={suggestionId}>{suggested.map(size=><option key={size} value={size}/>)}</datalist>}
+        {measure.dialog}
         {visibleFields.map((f: FieldDef) => f.type==="shade" ? (f.key==="colour" ? <ShadeFields key="shade" value={values} change={patch=>setValues({...values,...patch})}/> : null) : (
           <Field key={f.key} label={f.icon ? <><f.icon aria-hidden="true" />{f.label}</> : f.label} hint={f.hint}>
             {f.type === "customerType" ? (
@@ -1813,7 +1856,7 @@ function DynamicForm({
               <select
                 required={f.required}
                 value={values[f.key]}
-                disabled={!!catalog && !!initial.id && (f.key === "productId" || (f.key === "unitId" && !!initial.stock?.quantity))}
+                disabled={!!catalog && ((!!initial.id && (f.key === "productId" || (f.key === "unitId" && !!initial.stock?.quantity))) || (f.key === "unitId" && ((pricedByKg(categoryName) && values.packageSize==="1 kg") || (normal(categoryName)==="patta regmal" && values.packageSize==="1 ft") || pricedByPiece(categoryName, values.packageSize))))}
                 onChange={(e) => choose(f.key, e.target.value)}
               >
                 {f.options?.map((o: any) => (
@@ -1867,7 +1910,7 @@ function DynamicForm({
                 type={f.type || "text"}
                 autoComplete={f.type==="password"?(f.key==="adminPassword"?"current-password":"new-password"):undefined}
                 value={f.type === "checkbox" ? undefined : values[f.key]}
-                readOnly={!!catalog && !!initial.stock?.quantity && ["cost", "capacity"].includes(f.key)}
+                readOnly={!!catalog && !!initial.stock?.quantity && f.key === "cost"}
                 checked={f.type === "checkbox" ? values[f.key] : undefined}
                 required={f.required}
                 min={f.type === "number" ? 0 : undefined}
@@ -1988,13 +2031,16 @@ function CategoryPicture({ category }: { category: Row }) {
     neel: "tints & colorants",
     chuna: "wall putty & fillers",
     turpentine: "thinners & solvents",
+    thinners: "thinners & solvents",
     "paint spray": "spray paint",
     "wall putty": "wall putty & fillers",
     "interior wall putty": "wall putty & fillers",
     "exterior wall putty": "wall putty & fillers",
-    sunehri: "tints & colorants",
+    sunyre: "tints & colorants",
     sealer: "primers & sealers",
     "wall sealer": "primers & sealers",
+    "waterproof regmal": "brushes, rollers & tools",
+    "patta regmal": "brushes, rollers & tools",
     regmal: "brushes, rollers & tools",
     chonnatube: "wall putty & fillers",
     primer: "primers & sealers",
@@ -2028,11 +2074,12 @@ const categoryAliases: Record<string, string> = {
   "paint oil": "oil paint",
   turpentine: "tarpin tarpeen tarpin oil",
   gilo: "glue",
-  sunehri: "sunheri",
+  sunyre: "sunehri sunheri sunyari",
   "paint spray": "spray paint",
   "interior primer": "primer interior",
   "exterior primer": "primer exterior",
-  "red ox": "redox red oxide",
+  "red ox": "redox red oxide primer red ox primer",
+  "polyurethane varnish": "polythene",
   "red oxide primer": "redox primer",
 };
 function CatalogDelete({ entity, record }: { entity: "product" | "category"; record: Row }) {
@@ -3304,6 +3351,7 @@ function PurchaseProduct({ value, onChange, ...props }: any) {
   }
   return (
     <div className="purchase-product">
+      <ChevronDown className="product-chevron" size={19} aria-hidden="true" />
       <input
         {...props}
         required
@@ -3377,6 +3425,12 @@ function PurchaseProduct({ value, onChange, ...props }: any) {
   );
 }
 function Lines({ items, setItems, pricing = false }: any) {
+  function lineLabel(item: Row, price = false) {
+    const v = d.variants.find((v:Row)=>v.id===+item.variantId);
+    if (v?.packageSize==="1 kg" && pricedByKg(v.product.category?.name)) return price ? "Cost / kg" : "Weight (kg)";
+    if (v?.packageSize==="1 ft") return price ? "Cost / ft" : "Feet";
+    return price ? "Unit cost" : "Quantity";
+  }
   const { data: d } = useApp();
   const update = (index: number, key: string, value: any) =>
     setItems(
@@ -3387,7 +3441,7 @@ function Lines({ items, setItems, pricing = false }: any) {
   return (
     <div className="line-editor">
       <div className="line-editor-head">
-        <b>Products &amp; quantities</b>
+        <b>{pricing && <Package aria-hidden="true" />}Products &amp; quantities</b>
         <Button
           kind="small"
           type="button"
@@ -3409,7 +3463,7 @@ function Lines({ items, setItems, pricing = false }: any) {
       </div>
       {items.map((item: Row, index: number) => (
         <div className="line-item" key={item.lineKey ?? index}>
-          <Field label="Product">
+          <Field label={<>{pricing && <Package aria-hidden="true" />}Product</>}>
             <PurchaseProduct
               value={item.variantId}
               onChange={(v: number | "") => {
@@ -3428,7 +3482,7 @@ function Lines({ items, setItems, pricing = false }: any) {
               }}
             />
           </Field>
-          <Field label="Quantity">
+          <Field label={<>{pricing && <Boxes aria-hidden="true" />}{lineLabel(item)}</>}>
             <input
               required
               type="number"
@@ -3439,7 +3493,7 @@ function Lines({ items, setItems, pricing = false }: any) {
             />
           </Field>
           {pricing && (
-            <Field label="Unit cost">
+            <Field label={<><Coins aria-hidden="true" />{lineLabel(item,true)}</>}>
               <input
                 required
                 type="number"
@@ -4032,6 +4086,10 @@ function POS() {
     globalSearch: search,
     setGlobalSearch: setSearch,
   } = useApp();
+  const [estimating, setEstimating] = useState(false);
+  const [estimate, setEstimate] = useState<Row | null>(null);
+  const [walkInName, setWalkInName] = useState("");
+  const [otherCart, setOtherCart] = useState({items:[] as Row[],customerId:"",discount:"0",percent:true});
   const [returnOpen, setReturnOpen] = useState(false);
   const [returnSale, setReturnSale] = useState<Row | null>(null);
   const [addingCustomer, setAddingCustomer] = useState(false);
@@ -4085,9 +4143,33 @@ function POS() {
     items.some((i) => !(+i.quantity > 0));
   function clearCart() {
     setItems([]);
+    if (estimating) setWalkInName("");
     setDiscount("0");
     setPayment({ amount: 0, method: "Cash", accountId: d.accounts[0]?.id });
     setCustomer("");
+  }
+  function switchCart() {
+    if (busy || paying || invoice || estimate) return;
+    setOtherCart({items,customerId,discount,percent});
+    setItems(otherCart.items);
+    setCustomer(otherCart.customerId);
+    setDiscount(otherCart.discount);
+    setPercent(otherCart.percent);
+    setEstimating(!estimating);
+    setSearch("");
+    setCategory("");
+  }
+  function previewEstimate() {
+    if (invalid || !estimating || estimate) return;
+    setEstimate({
+      reference:crypto.randomUUID(), createdAt:new Date().toISOString(),
+      cart:{
+        customerId:customerId ? +customerId : undefined,
+        name:customerId ? "" : walkInName,
+        items, discount:discountCents/100,
+        prices:items.map(i=>getPrice(d.variants.find((v:Row)=>v.id===i.variantId))),
+      },
+    });
   }
   const add = (v: Row) => {
     const exists = items.find((i) => i.variantId === v.id);
@@ -4101,6 +4183,7 @@ function POS() {
     setSearch("");
   };
   function beginPayment() {
+    if (estimating) return;
     setPayment((p) => ({ ...p, amount: total / 100 }));
     setPaying(true);
   }
@@ -4114,7 +4197,7 @@ function POS() {
         ? "Select a registered customer before selling on Udhaar."
         : "";
   const checkout = async () => {
-    if (invalid || !paying || paymentError || addingCustomer) return;
+    if (estimating || invalid || !paying || paymentError || addingCustomer) return;
     try {
       const result = await run(
         "sale",
@@ -4153,8 +4236,9 @@ function POS() {
       document.querySelector('[role="alertdialog"],.overlay .error')
     )
       return;
-    if (addingCustomer || returnOpen || returnSale) return;
-    if (paying) await checkout();
+    if (addingCustomer || returnOpen || returnSale || estimate) return;
+    if (estimating) previewEstimate();
+    else if (paying) await checkout();
     else beginPayment();
   };
   useEffect(() => {
@@ -4213,7 +4297,7 @@ function POS() {
               if (search.trim() && rows.length === 1) add(rows[0]);
             }}
           />
-          {can("returns") && (
+          {!estimating && can("returns") && (
             <Button className="pos-return" onClick={() => setReturnOpen(true)}>
               <ArrowLeftRight size={17} />
               Return
@@ -4325,19 +4409,23 @@ function POS() {
           )}
         </div>
       </section>
-      <section className="cart card">
+      <section className={`cart card${estimating ? " estimate-mode" : ""}`}>
+        <div className="pos-mode" role="group" aria-label="Billing mode">
+          <button aria-pressed={!estimating} onClick={()=>estimating && switchCart()}><ShoppingCart size={17}/>Sale</button>
+          <button aria-pressed={estimating} onClick={()=>!estimating && switchCart()}><FileText size={17}/>Estimate</button>
+        </div>
         <div className="cart-head">
           <span>
-            <ShoppingCart size={21} />
-            <h3>Current Sale</h3>
+            {estimating ? <FileText size={21}/> : <ShoppingCart size={21} />}
+            <h3>{estimating ? "Estimate" : "Current Sale"}</h3>
             {items.length > 0 && <Badge>{items.length}</Badge>}
           </span>
-          <button className="link" disabled={!items.length} onClick={clearCart}>
+          <button className="link" disabled={!items.length && !(estimating && (walkInName || customerId))} onClick={clearCart}>
             <RefreshCw size={16} /> Clear
           </button>
         </div>
         <div className="cart-controls">
-          {can("parties") && (
+          {!estimating && can("parties") && (
             <button
               className="link add-pos-customer"
               onClick={() => setAddingCustomer(true)}
@@ -4361,6 +4449,8 @@ function POS() {
               ))}
             </select>
           </Field>
+          {estimating && !customerId && <input className="quote-name" aria-label="Name on estimate" placeholder="Walk-in name (optional)"
+            maxLength={120} value={walkInName} onChange={e=>setWalkInName(e.target.value)}/>}
         </div>
         <div className="cart-lines">
           {items.map((item, index) => {
@@ -4386,7 +4476,7 @@ function POS() {
                 <div>
                   <b><ShadeDot product={v.product}/>{productName(v.product)}</b>
                   <small>
-                    {v.packageSize} · {fmt(getPrice(v))}
+                    {v.packageSize==="1 kg" && pricedByKg(v.product.category?.name) ? fmt(getPrice(v))+" / kg" : v.packageSize === "1 ft" && v.unit?.symbol === "ft" ? fmt(getPrice(v))+" / ft" : v.packageSize+" · "+fmt(getPrice(v))}
                   </small>
                   <div className="quantity-control">
                     <button
@@ -4444,7 +4534,7 @@ function POS() {
                   </strong>
                   <button
                     className="icon-btn"
-                    aria-label="Remove from sale"
+                    aria-label={estimating ? "Remove from estimate" : "Remove from sale"}
                     onClick={() =>
                       setItems(items.filter((_, i) => i !== index))
                     }
@@ -4458,14 +4548,14 @@ function POS() {
           {!items.length && (
             <Empty
               icon={ShoppingCart}
-              title="Your cart is empty"
-              text="Search products and add items to cart."
+              title={estimating ? "Start an estimate" : "Your cart is empty"}
+              text={estimating ? "Choose products to calculate the price." : "Search products and add items to cart."}
             />
           )}
         </div>
         <div className="cart-totals">
           <p>
-            <span>Subtotal</span>
+            <span>{estimating && !discountCents ? "Estimated total" : "Subtotal"}</span>
             <b>{fmt(subtotal)}</b>
           </p>
           {can("discount") && (
@@ -4501,18 +4591,21 @@ function POS() {
               <b>{fmt(total)}</b>
             </p>
           )}
+          {estimating && <p className="estimate-note">Temporary only · No sale, payment or stock change</p>}
           <Button
             kind="primary"
             className="full process-sale"
             disabled={invalid}
             title="F9"
-            onClick={beginPayment}
+            onClick={estimating ? previewEstimate : beginPayment}
           >
-            <CreditCard size={21} /> Process Sale <ArrowRight size={17} />
+            {estimating ? <><FileText size={20}/> Preview estimate</> : <><CreditCard size={21} /> Process Sale</>} <ArrowRight size={17} />
           </Button>
         </div>
       </section>
-      {paying && (
+      {estimate && <Invoice kind="estimate" estimate={estimate} onClose={()=>setEstimate(null)}
+        onDone={()=>{setEstimate(null);clearCart();setSearch("");setCategory("")}}/>}
+      {!estimating && paying && (
         <Modal
           title="Process Sale"
           onClose={() => {
@@ -4636,14 +4729,27 @@ function POS() {
     </div>
   );
 }
-function Invoice({ id, onClose, onDone }: any) {
+function Invoice({ id, onClose, onDone, kind = "sale", estimate }: any) {
   const { data: d, run, fail, busy } = useApp();
+  const quoting = kind === "estimate";
+  const paper = useRef<HTMLIFrameElement>(null);
+  const [localPrint, setLocalPrint] = useState(false);
   const [format, setFormat] = useState(d.settings.paperSize || "A4"),
     [html, setHtml] = useState("");
   useEffect(() => {
     let current = true;
     setHtml("");
-    call("invoice", { id, format })
+    setLocalPrint(false);
+    const preview = quoting
+      ? call("estimate", {...estimate,format,operation:"preview"})
+          .catch(async (error: Error) => {
+            if (!/unknown operation/i.test(error.message)) throw error;
+            const {cartPreview} = await import("./estimate-preview");
+            if (current) setLocalPrint(true);
+            return cartPreview(estimate, d, format);
+          })
+      : call("invoice", { id, format, kind });
+    preview
       .then((value) => {
         if (current) setHtml(value);
       })
@@ -4653,31 +4759,39 @@ function Invoice({ id, onClose, onDone }: any) {
     return () => {
       current = false;
     };
-  }, [id, format]);
+  }, [id, format, kind, estimate, quoting]);
+  function output(operation:"pdf"|"print") {
+    if (quoting && localPrint) {
+      paper.current?.contentWindow?.print();
+      return;
+    }
+    const message = operation==="pdf" ? "PDF saved" : quoting ? "Estimate sent to printer" : "Invoice sent to printer";
+    return run(quoting ? "estimate" : "print",
+      quoting ? {...estimate,format,operation} : {id,format,kind,operation}, message).catch(()=>{});
+  }
   return (
-    <Modal title="Invoice preview" onClose={onClose} wide>
+    <Modal title={quoting ? "Estimate preview" : kind === "purchase" ? "Purchase preview" : "Invoice preview"}
+      className={quoting ? "estimate-preview" : ""}
+      description={quoting ? "Close to edit. Done clears this estimate without recording a sale." : undefined}
+      onClose={onClose} wide>
       <div className="page-toolbar">
         <select
           className="compact"
-          aria-label="Invoice paper size"
+          aria-label={quoting ? "Estimate paper size" : "Invoice paper size"}
           value={format}
           onChange={(e) => setFormat(e.target.value)}
         >
           <PaperOptions />
         </select>
         <span className="muted printer-summary">
-          {d.settings.printerName || "Windows print dialog"} ·{" "}
+          {localPrint ? "Windows print dialog" : <>{d.settings.printerName || "Windows print dialog"} ·{" "}
           {d.settings.printCopies || 1}{" "}
-          {Number(d.settings.printCopies || 1) === 1 ? "copy" : "copies"}
+          {Number(d.settings.printCopies || 1) === 1 ? "copy" : "copies"}</>}
         </span>
         <span className="toolbar-spacer" />
         <Button
           disabled={busy || !html}
-          onClick={() =>
-            run("print", { id, format, operation: "pdf" }, "PDF saved").catch(
-              () => {},
-            )
-          }
+          onClick={()=>output("pdf")}
         >
           <Download size={16} />
           Save PDF
@@ -4685,13 +4799,7 @@ function Invoice({ id, onClose, onDone }: any) {
         <Button
           kind="primary"
           disabled={busy || !html}
-          onClick={() =>
-            run(
-              "print",
-              { id, format, operation: "print" },
-              "Invoice sent to printer",
-            ).catch(() => {})
-          }
+          onClick={()=>output("print")}
         >
           <Printer size={16} />
           Print
@@ -4702,6 +4810,7 @@ function Invoice({ id, onClose, onDone }: any) {
           </Button>
         )}
       </div>
+      {localPrint && <p className="estimate-print-tip">For a PDF, select Microsoft Print to PDF in the print dialog, then choose a file name.</p>}
       <div
         className="invoice-paper"
         style={{
@@ -4717,7 +4826,8 @@ function Invoice({ id, onClose, onDone }: any) {
           <iframe
             key={format}
             title="Invoice"
-            sandbox="allow-same-origin"
+            ref={paper}
+            sandbox={localPrint ? "allow-same-origin allow-modals" : "allow-same-origin"}
             srcDoc={html}
             onLoad={async event => {
               const frame = event.currentTarget;
@@ -5073,6 +5183,7 @@ function SalesHistory({
   );
 }
 function Transactions({ kind }: any) {
+  const [savedPurchase, setSavedPurchase] = useState<Row | null>(null);
   const { data: d, fmt, run, can, busy } = useApp(),
     [filter, setFilter] = useState(""),
     [search, setSearch] = useState(""),
@@ -5086,9 +5197,10 @@ function Transactions({ kind }: any) {
   const detail =
     selected &&
     (isSale ? d.sales : d.purchases).find((r: Row) => r.id === selected.id);
-  const base: Row[] = isSale
-    ? []
-    : d.purchases.filter(
+  // History archives leave supplier statements, stock and financial reports intact.
+  const archived = new Set<string>((d.settings.archivedPurchaseNumbers || "").split("\n"));
+  const purchaseHistory: Row[] = isSale ? [] : d.purchases.filter((r: Row) => !archived.has(r.number));
+  const base: Row[] = purchaseHistory.filter(
         (r: Row) =>
           [
             r.number,
@@ -5126,6 +5238,11 @@ function Transactions({ kind }: any) {
               New purchase
             </Button>
           </header>
+          {savedPurchase && <div className="purchase-saved" role="status">
+            <CheckCircle2 size={19} /> {savedPurchase.number} saved
+            <Button kind="small" onClick={()=>setInvoice(savedPurchase.id)}><Printer size={16}/>View, print or save PDF</Button>
+            <button className="icon-btn" aria-label="Dismiss purchase confirmation" onClick={()=>setSavedPurchase(null)}><X size={17}/></button>
+          </div>}
           <div className="purchase-summary">
             <button
               aria-pressed={filter === "RECEIVED"}
@@ -5307,10 +5424,10 @@ function Transactions({ kind }: any) {
                 title:
                   from && to && from > to
                     ? "Check your date range"
-                    : d.purchases.length
+                    : purchaseHistory.length
                       ? "No matching purchases"
                       : "No purchases yet",
-                text: d.purchases.length
+                text: purchaseHistory.length
                   ? "Change the dates or reset your filters."
                   : "Record a purchase to restock your shelves.",
               }}
@@ -5318,11 +5435,14 @@ function Transactions({ kind }: any) {
           </section>
         </div>
       )}
-      {show && <PurchaseForm onClose={() => setShow(false)} />}
+      {show && <PurchaseForm onClose={() => setShow(false)} onSaved={setSavedPurchase} />}
       {detail && (
         <Modal wide title={detail.number} onClose={() => setDetail(null)}>
           <InvoiceDetails detail={detail} isSale={isSale} />
           <div className="form-actions">
+            {!isSale && <Button kind="primary" onClick={()=>{setInvoice(detail.id);setDetail(null)}}>
+              <Printer size={16}/>Print / PDF
+            </Button>}
             {can("returns") &&
               detail.status !== "ORDERED" &&
               canReturn(detail) && (
@@ -5361,7 +5481,7 @@ function Transactions({ kind }: any) {
           </div>
         </Modal>
       )}
-      {invoice && <Invoice id={invoice} onClose={() => setInvoice(null)} />}
+      {invoice && <Invoice id={invoice} kind={kind} onClose={() => setInvoice(null)} />}
       {ret && (
         <ReturnForm
           invoice={ret}
@@ -5399,11 +5519,16 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
   const [categoryId,setCategory]=useState("");
   const [name,setName]=useState("");
   const [brandName,setBrand]=useState(supplier.brand?.name||"");
-  const [shade,setShade]=useState<Row>({});
+  const [shadeInput,setShade]=useState<Row>({});
+  const hideShade=hidesShadeFields(d.categories,categoryId);
+  const shade=hideShade ? {} : shadeInput;
   const [entries,setEntries]=useState<Record<string,Row>>({});
   const [extra,setExtra]=useState(0);
   const [error,setError]=useState("");
   const categoryName=d.categories.find((c:Row)=>c.id===+categoryId)?.name;
+  const perPiece=pricedByPiece(categoryName);
+  const perKg=pricedByKg(categoryName);
+  const perFoot=normal(categoryName)==="patta regmal";
   const presets=categorySizes(categoryName);
   const flexible=!fixedSizes(categoryName).length;
   const matching=d.products.find((p:Row)=>p.categoryId===+categoryId && normal(p.name)===normal(name) && normal(p.brand?.name)===normal(brandName) && sameShade(p,shade));
@@ -5420,9 +5545,12 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
     const packageSize=size||input.packageSize||"";
     const old=existing.find(v=>normal(v.packageSize)===normal(packageSize));
     const defaults=packDefaults(packageSize,categoryName);
+    const unitId=old?.unitId??input.unitId??unitFor(defaults.symbol);
+    const symbol=d.units.find((u:Row)=>u.id===+unitId)?.symbol;
+    const editable=!old && defaults.capacity==="" && symbol!=="balti" && symbol!=="pc";
     return {packageSize,quantity:input.quantity??"",wholesale:input.wholesale??"",
-      unitId:old?.unitId??input.unitId??unitFor(defaults.symbol),
-      capacity:old?old.capacity/1000:input.capacity??defaults.capacity,
+      unitId,editable,symbol,
+      capacity:old?old.capacity/1000:editable?(input.capacity??purchaseCapacity(packageSize,symbol)):(defaults.capacity||1),
       cost:input.cost??(old?old.cost/100:""),retail:old?old.retail/100:input.retail??"",
       old,locked:!!old || (!!size && defaults.measured && d.units.some((u:Row)=>u.symbol===defaults.symbol))};
   });
@@ -5430,7 +5558,8 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
     const id=keyFor(index);
     setEntries(prev=>{
       const entry={...prev[id],[key]:value};
-      if(key==="packageSize"){delete entry.unitId;delete entry.capacity}
+      if(key==="packageSize"){delete entry.unitId}
+      if(key==="packageSize" || key==="unitId") delete entry.capacity;
       return {...prev,[id]:entry};
     });
   }
@@ -5443,36 +5572,41 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
       setError("");
       try{
         const result=await run("saveMaster",{entity:"purchaseProduct",values:{categoryId,name,brandName,...shade,
-          packs:selected.map(({old,locked,...p})=>({...p,wholesale:old?undefined:p.wholesale||undefined}))}},"Added to purchase");
+          packs:selected.map(({old,locked,editable,symbol,...p})=>({...p,wholesale:old?undefined:p.wholesale||undefined}))}},"Added to purchase");
         onSaved(result.id,result);
       }catch(err:any){setError(err.message)}
     }}>
       <div className="purchase-fields">
-        <Field label="Category"><select required data-first-field value={categoryId} onChange={e=>{setCategory(e.target.value);setEntries({});setExtra(0);setError("")}}>
+        <Field label="Category"><select required data-first-field value={categoryId} onChange={e=>{
+          setCategory(e.target.value);
+          if (hidesShadeFields(d.categories, e.target.value)) setShade({});
+          setEntries({});
+          setExtra(0);
+          setError("");
+        }}>
           <option value="" disabled>Select category</option>{d.categories.map((c:Row)=><option key={c.id} value={c.id}>{c.name}</option>)}
         </select></Field>
         <Field label="Product name"><input required list="paint-names" maxLength={250} value={name} placeholder="Enter product name" onChange={e=>setName(e.target.value)}/></Field>
         <Field label="Brand name"><input list="paint-brands" maxLength={250} value={brandName} placeholder="Enter brand name" onChange={e=>setBrand(e.target.value)}/></Field>
         <datalist id="paint-brands">{d.brands.map((b:Row)=><option key={b.id} value={b.name}/>)}</datalist>
         <datalist id="paint-names">{[...new Set<string>(d.products.filter((p:Row)=>p.categoryId===+categoryId).map((p:Row)=>p.name))].map(n=><option key={n} value={n}/>)}</datalist>
-        {!!knownShades.length && <div className="known-shades">{knownShades.map((p:Row)=>
+        {!hideShade && !!knownShades.length && <div className="known-shades">{knownShades.map((p:Row)=>
           <button type="button" key={p.id} aria-pressed={matching?.id===p.id} onClick={()=>setShade({colour:p.colour,shadeCode:p.shadeCode,swatch:p.swatch})}>
             <ShadeDot product={p}/>{[p.colour,p.shadeCode].filter(Boolean).join(" · ")}
           </button>)}<button type="button" onClick={()=>setShade({})}>New shade</button></div>}
-        <ShadeFields value={shade} change={patch=>setShade({...shade,...patch})}/>
+        {!hideShade && <ShadeFields value={shade} change={patch=>setShade({...shade,...patch})}/>}
       </div>
       {categoryId && <div className="pack-entry">
-        <b>{sizes.length?"Enter quantity for the sizes you’re buying":"Pack details"}</b>
-        <div className="pack-row pack-head"><span>Pack size</span><span>Quantity</span><span>Capacity</span><span>Unit</span><span>Purchase price</span><span>Selling price</span></div>
+        <b>{perKg?"Enter the weight in kg and prices per kg. For 500 g, enter 0.5.":perPiece?"Enter the number of pieces and both prices per piece.":perFoot?"Enter the total length in feet and both prices per foot.":sizes.length?"Enter quantity for the sizes you’re buying":"Pack details"}</b>
+        <div className="pack-row pack-head"><span>Pack size</span><span>{perKg?"Weight (kg)":perPiece?"Pieces":perFoot?"Feet":"Quantity"}</span><span>Unit</span><span>{perKg?"Cost / kg":perPiece?"Cost / pc":perFoot?"Cost / ft":"Purchase price"}</span><span>{perKg?"Sale / kg":perPiece?"Sale / pc":perFoot?"Sale / ft":"Selling price"}</span></div>
         {packs.map((p,index)=>{
           const size=sizes[index]||"";
           const label=(text:string)=>[size||"Custom "+(index-sizes.length+1),text].join(" ");
-          const input=(key:string,title:string,step:string)=><input aria-label={label(title)} type="number" step={step} min={key==="capacity"?".001":"0"} required={+p.quantity>0}
-            placeholder={key==="quantity"?"0":"—"} value={p[key]} readOnly={(key==="capacity"&&p.locked)||(key==="retail"&&!!p.old)} onChange={e=>update(index,key,e.target.value)}/>;
+          const input=(key:string,title:string,step:string)=><input aria-label={label(title)} type="number" step={step} min="0" required={+p.quantity>0}
+            placeholder={key==="quantity"?"0":"—"} value={p[key]} readOnly={(key==="retail"&&!!p.old)} onChange={e=>update(index,key,e.target.value)}/>;
           return <div key={keyFor(index)} className={"pack-row"+(+p.quantity>0?" chosen":"")}>
             {size?<strong>{size}{p.old&&<small>Existing</small>}</strong>:<input aria-label={label("pack size")} required={+p.quantity>0} placeholder="Enter size" maxLength={250} value={p.packageSize} onChange={e=>update(index,"packageSize",e.target.value)}/>}
-            {input("quantity","quantity",".001")}
-            {input("capacity","capacity",".001")}
+            {input("quantity","quantity",perPiece?"1":".001")}
             <select aria-label={label("unit")} disabled={p.locked} value={p.unitId} onChange={e=>update(index,"unitId",e.target.value)}>
               {d.units.map((u:Row)=><option key={u.id} value={u.id}>{u.symbol}</option>)}
             </select>
@@ -5489,6 +5623,14 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
           setExtra(n=>n-1);
         }}>Remove last custom size</button>}
       </div>}
+      {selected.some(p=>p.editable) && <div className="pack-extra">
+        <small>Amount per pack for stock conversions · Adjust if the label differs.</small>
+        <div className="purchase-fields">{packs.map((p,index)=>+p.quantity>0 && p.editable &&
+          <Field key={index} label={p.packageSize+" ("+p.symbol+")"}>
+            <input type="number" required min="0.001" step="0.001" value={p.capacity}
+              onChange={e=>update(index,"capacity",e.target.value)}/>
+          </Field>)}</div>
+      </div>}
       {selected.some(p=>!p.old)&&<details className="pack-extra"><summary>Wholesale prices (optional)</summary>
         <div className="purchase-fields">{packs.map((p,index)=>+p.quantity>0&&!p.old?<Field key={index} label={p.packageSize+" wholesale price"}><input type="number" step=".01" min="0" placeholder={String(p.retail)} value={p.wholesale??""} onChange={e=>update(index,"wholesale",e.target.value)}/></Field>:null)}</div>
       </details>}
@@ -5498,13 +5640,54 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
     </form>
   </Modal>
 }
-function PurchaseForm({ onClose }: any) {
+function PurchaseBill({items, setItems, supplier, ordered, discount, charges}: any) {
+  const {data,fmt} = useApp();
+  const [editing,setEditing] = useState<number | null>(null);
+  const lines = items.map((item:Row) => ({
+    item, variant:data.variants.find((v:Row)=>v.id===+item.variantId),
+    amount:previewAmount(+item.price*100,+item.quantity),
+  }));
+  const change = (index:number, key:string, value:string) =>
+    setItems(items.map((item:Row,i:number)=>i===index ? {...item,[key]:value} : item));
+  return <section className="purchase-bill" aria-label="Purchase preview">
+    <header><Receipt size={21}/><b>{ordered ? "Purchase order" : "Purchase bill"}</b>
+      <span>{supplier?.name}</span></header>
+    <div className="bill-scroll"><table>
+      <thead><tr><th>Product</th><th>Size</th><th>Qty</th><th>Rate</th><th>Amount</th><th aria-label="Actions"/></tr></thead>
+      <tbody>{lines.map(({item,variant,amount}:Row,index:number)=>{
+        const name=variant ? productName(variant.product) : "Unavailable product";
+        const label=name+" "+(variant?.packageSize??"");
+        const edit=editing===index;
+        const piece=pricedByPiece(variant?.product.category?.name,variant?.packageSize);
+        return <tr key={item.variantId+"-"+index}>
+          <td>{name}</td><td>{variant?.packageSize}</td>
+          <td>{edit ? <input aria-label={"Quantity for "+label} type="number" required min={piece?1:0.001}
+            step={piece?1:0.001} value={item.quantity} onChange={e=>change(index,"quantity",e.target.value)}/> : qty(Math.round(+item.quantity*1000))}</td>
+          <td>{edit ? <input aria-label={"Rate for "+label} type="number" required min="0" step=".01"
+            value={item.price} onChange={e=>change(index,"price",e.target.value)}/> : fmt(Math.round(+item.price*100))}</td>
+          <td><strong>{fmt(amount)}</strong></td>
+          <td><button type="button" className="icon-btn" aria-label={(edit?"Done editing ":"Edit ")+label}
+            onClick={e=>{if(editing===null || e.currentTarget.form?.reportValidity()) setEditing(edit?null:index)}}>
+            {edit?<Check size={17}/>:<Pencil size={16}/>}</button>
+            <button type="button" className="icon-btn danger" aria-label={"Remove "+label}
+              onClick={()=>{setEditing(null);setItems(items.filter((_:Row,i:number)=>i!==index))}}><Trash2 size={16}/></button></td>
+        </tr>;
+      })}</tbody>
+      <tfoot><tr><td colSpan={2}>Subtotal</td>
+        <td>{qty(items.reduce((n:number,i:Row)=>n+Math.round(+i.quantity*1000),0))}</td>
+        <td/><td>{fmt(sum(lines,"amount"))}</td><td/></tr></tfoot>
+    </table></div>
+    {(!!+discount || !!+charges) && <div className="bill-adjustments">
+      Discount −{fmt(Math.round(+discount*100))} · Charges +{fmt(Math.round(+charges*100))}
+    </div>}
+  </section>;
+}
+function PurchaseForm({ onClose, onSaved }: any) {
   const { data: d, fmt, run, busy, can } = useApp();
   const [terms, setTerms] = useState<"Cash" | "Udhaar" | null>(null);
   const [editor, setEditor] = useState<Row | null>(null);
-  const [items, setItems] = useState<Row[]>([
-      { variantId: "", quantity: 1, price: 0 },
-    ]),
+  const [showDetails, setShowDetails] = useState(false);
+  const [items, setItems] = useState<Row[]>([]),
     [values, setValues] = useState<Row>({
       supplierId: d.suppliers[0]?.id || "",
       status: "RECEIVED",
@@ -5523,7 +5706,8 @@ function PurchaseForm({ onClose }: any) {
   const received = values.status === "RECEIVED";
   const paid = terms === "Cash" ? total : Math.round(Number(payment.amount) * 100);
   const due = total - paid;
-  const invalid = received && (!terms || (terms === "Udhaar" && due <= 0));
+  const invalid = !items.length || items.some(i => !i.variantId || !(+i.quantity > 0) || +i.price < 0)
+    || (received && (!terms || (terms === "Udhaar" && due <= 0)));
   const supplier = d.suppliers.find((s: Row) => s.id === +values.supplierId);
   function saved(id: number, entry: Row) {
     if (editor?.entity === "supplier") setValues({ ...values, supplierId: id });
@@ -5537,19 +5721,7 @@ function PurchaseForm({ onClose }: any) {
         }else next.push(line);
       }
       setItems(next);
-    }
-    if (editor?.entity === "variant") {
-      const line = {
-        variantId: id,
-        price: +entry.cost,
-        quantity: Number(entry.quantity ?? 1),
-      };
-      const index = items.findIndex((i) => !i.variantId);
-      setItems(
-        index < 0
-          ? [...items, line]
-          : items.map((item, n) => (n === index ? line : item)),
-      );
+      setShowDetails(false);
     }
     setEditor(null);
   }
@@ -5557,6 +5729,8 @@ function PurchaseForm({ onClose }: any) {
     <>
       <Modal
         title="New purchase"
+        className="purchase-dialog"
+        icon={ShoppingCart}
         description="Receive stock now or save a purchase order for later."
         wide
         onClose={onClose}
@@ -5566,18 +5740,20 @@ function PurchaseForm({ onClose }: any) {
             e.preventDefault();
             try {
               if (invalid) return;
-              await run("purchase", {
+              const result = await run("purchase", {
                 ...values, items,
                 terms: received ? terms : undefined,
                 payment: { ...payment, amount: received ? paid / 100 : 0 },
-              });
+              }, "");
+              onSaved(result);
               onClose();
             } catch {}
           }}
         >
-          <div className="form-grid">
-            <Field label="Supplier">
+          <div className="form-grid purchase-parties">
+            <Field label={<><Users aria-hidden="true" />Supplier</>}>
               <select
+                data-first-field
                 required
                 value={values.supplierId}
                 onChange={(e) =>
@@ -5595,7 +5771,7 @@ function PurchaseForm({ onClose }: any) {
                 ))}
               </select>
             </Field>
-            <Field label="Purchase status">
+            <Field label={<><ClipboardList aria-hidden="true" />Purchase status</>}>
               <select
                 value={values.status}
                 onChange={(e) => {
@@ -5629,25 +5805,27 @@ function PurchaseForm({ onClose }: any) {
                   })
                 }
               >
-                <Plus size={15} />
+                <Package size={17} />
                 New product &amp; pack
               </Button>
             )}
-            {can("catalog") && d.products.length > 0 && (
-              <Button
-                type="button"
-                kind="small"
-                disabled={!supplier}
-                onClick={() => setEditor({ entity: "variant", record: {} })}
-              >
-                Add pack
-              </Button>
-            )}
-            {supplier?.brand && <Badge>{supplier.brand.name}</Badge>}
+            <Button type="button" kind="small" className="purchase-details-toggle"
+              aria-expanded={showDetails}
+              onClick={() => {
+                if (showDetails) setItems(items.filter(i => i.variantId));
+                else if (!items.length) setItems([{variantId:"", quantity:1, price:0}]);
+                setShowDetails(!showDetails);
+              }}>
+              <ChevronDown size={16} />
+              Purchase details ({items.filter(i => i.variantId).length})
+            </Button>
           </div>
+          {!showDetails && items.length>0 && <PurchaseBill items={items} setItems={setItems} supplier={supplier}
+            ordered={!received} discount={values.discount} charges={values.charges}/>}
+          {showDetails && <>
           <Lines items={items} setItems={setItems} pricing />
-          <div className="form-grid">
-            <Field label="Discount">
+          <div className="form-grid purchase-adjustments">
+            <Field label={<><Tag aria-hidden="true" />Discount</>}>
               <input
                 type="number"
                 min="0"
@@ -5658,7 +5836,7 @@ function PurchaseForm({ onClose }: any) {
                 }
               />
             </Field>
-            <Field label="Additional charges">
+            <Field label={<><Receipt aria-hidden="true" />Additional charges</>}>
               <input
                 type="number"
                 min="0"
@@ -5670,8 +5848,9 @@ function PurchaseForm({ onClose }: any) {
               />
             </Field>
           </div>
-          <div className="total-banner">
-            Purchase total <strong>{fmt(total)}</strong>
+          </>}
+          <div className="total-banner" aria-live="polite">
+            {received ? "Purchase total" : "Order total"} <strong>{fmt(total)}</strong>
           </div>
           {received && (
             <>
@@ -5708,11 +5887,11 @@ function PurchaseForm({ onClose }: any) {
                       <strong>{fmt(Math.max(0, due))}</strong>
                     </div>
                   </div>
-                  {terms === "Udhaar" && (
-                    <p>{due <= 0
-                      ? "For full payment choose Cash. Otherwise enter less than the purchase total."
-                      : "Leave Amount paid at zero for full Udhaar. Any unpaid amount goes to the selected supplier."}</p>
-                  )}
+                  {terms === "Udhaar" && supplier && <div className="supplier-projection" aria-live="polite">
+                    <span>Previous supplier balance <b>{fmt(supplier.balance)}</b></span>
+                    <span>New supplier balance <b>{fmt(supplier.balance+Math.max(0,due))}</b></span>
+                  </div>}
+                  {terms === "Udhaar" && due<=0 && <p>Choose Cash for full payment or enter less than the purchase total.</p>}
                   {paid > 0 && <AccountFields values={payment} setValues={setPayment} />}
                 </>
               )}
@@ -5995,7 +6174,21 @@ const movementTypes = [
   { kind: "CONVERSION", label: "Convert packs", hint: "Change packaging size", icon: ArrowLeftRight },
 ];
 function InventoryList({ start, ledger }: StockActions) {
-  const { data: d, fmt, can } = useApp();
+  const { data: d, fmt, can, run, busy } = useApp();
+  const [removing, setRemoving] = useState<Row | null>(null);
+  const moved = new Set(d.movements.map((m:Row) => m.variantId));
+  // A removed balance returns automatically when a new movement recreates it.
+  const inventory = d.variants.filter((v:Row) => v.stock || !moved.has(v.id));
+  async function removeStock() {
+    if (!removing || busy) return;
+    try {
+      await run("deleteStock", {variantId:removing.id, expectedQuantity:removing.stock.quantity}, "Stock deleted");
+    } catch {
+      // The shared action handler displays the database error.
+    } finally {
+      setRemoving(null);
+    }
+  }
   const [search, setSearch] = useState(""),
     [category, setCategory] = useState(""),
     [brand, setBrand] = useState(""),
@@ -6009,7 +6202,7 @@ function InventoryList({ start, ledger }: StockActions) {
         ? "Low stock"
         : "In stock";
   const categories = new Map<number, Row>(d.categories.map((c: Row) => [c.id, c]));
-  const base: Row[] = d.variants.filter(
+  const base: Row[] = inventory.filter(
     (v: Row) =>
       matchesProduct(v.product, search, [v.packageSize, categories.get(v.product.categoryId)?.name].join(" ")) &&
       (!brand || +brand === v.product.brandId) &&
@@ -6022,6 +6215,15 @@ function InventoryList({ start, ledger }: StockActions) {
   const rows = base.filter((v) => !level || status(v) === level);
   return (
     <div className="operations inventory-view">
+      {removing && <Modal title="Delete stock?" onClose={() => setRemoving(null)}>
+        <p><strong>{productName(removing.product)} · {removing.packageSize}</strong></p>
+        <p>Delete the entire balance of {qty(removing.stock.quantity)} packs from Inventory? This cannot be undone.</p>
+        <p>The product, invoices and stock history will stay on file. Receiving stock will add this pack back to Inventory.</p>
+        <div className="form-actions">
+          <Button disabled={busy} onClick={() => setRemoving(null)}>Cancel</Button>
+          <Button kind="danger" disabled={busy} onClick={removeStock}>Delete stock</Button>
+        </div>
+      </Modal>}
       <header className="ops-title">
         <div>
           <h1><Package /> Inventory</h1>
@@ -6200,6 +6402,13 @@ function InventoryList({ start, ledger }: StockActions) {
           ]}
           actions={(v: Row) => (
             <>
+              {d.user.role === "Admin" && v.stock && stock(v) >= 0 && (
+                <button type="button" className="catalog-delete" disabled={busy}
+                  aria-label={"Delete stock " + productName(v.product) + " " + v.packageSize}
+                  onClick={() => setRemoving(v)}>
+                  <Trash2 size={14} /> Delete
+                </button>
+              )}
               <Button kind="small" onClick={() => ledger(v)}>
                 <Eye size={16} /> View ledger
               </Button>
@@ -6217,10 +6426,10 @@ function InventoryList({ start, ledger }: StockActions) {
           )}
           empty={{
             icon: Boxes,
-            title: d.variants.length
+            title: inventory.length
               ? "No matching stock"
               : "No stock records yet",
-            text: d.variants.length
+            text: inventory.length
               ? "Try another search or stock level."
               : "Add packaging or receive a purchase to begin.",
           }}
@@ -6435,7 +6644,7 @@ function Inventory({ adjustments = false }: any) {
   const onHand = chosen?.stock?.quantity ?? 0;
   const outputs = converting && chosen ? d.variants.filter((v: Row) =>
     v.active && v.id !== chosen.id && v.productId === chosen.productId &&
-    v.unit.dimension === chosen.unit.dimension) : [];
+    compatiblePackUnits(v.unit, chosen.unit)) : [];
   const target = outputs.find((v: Row) => v.id === +values.targetVariantId);
   const output = target ? convertedQuantity(amount, chosen.capacity, target.capacity) : 0;
   const warning = chosen && onHand + delta < 0 && d.settings.allowNegativeStock !== "true"

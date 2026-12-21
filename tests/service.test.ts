@@ -1,4 +1,4 @@
-import {categorySizes,convertedQuantity,packDefaults,fixedSizes} from "../electron/category-sizes";
+import {compatiblePackUnits,categorySizes,convertedQuantity,packDefaults,fixedSizes} from "../electron/category-sizes";
 import { previewAmount, stockValue } from "../electron/return-values";
 import { privacyRange } from "../src/privacy-range";
 import { storeCategories } from "../electron/store-categories";
@@ -7,7 +7,7 @@ import { initialize } from "../electron/database";
 import { StoreService } from "../electron/service";
 import { backup, restore, verifyBackup, publishRecovery, matchesSnapshot, pruneBackups } from "../electron/backups";
 import { report, reportNames } from "../electron/reports";
-import { invoiceHtml } from "../electron/printing";
+import { invoiceHtml, purchaseBillHtml, estimateHtml } from "../electron/printing";
 import { excelWorkbook } from "../electron/excel";
 import { unzipSync, strFromU8 } from "fflate";
 import path from "node:path";
@@ -200,7 +200,7 @@ describe("PaintPro transactional operations", () => {
       entity: "variant",
       values: {
         productId: f.product.id,
-        packageSize: "20 liter bucket",
+        packageSize: "20 liter Balti",
         unitId: f.unit.id,
         capacity: 20,
         cost: 1500,
@@ -651,10 +651,11 @@ describe("PaintPro transactional operations", () => {
     for (const oldName of ["Primer", "Primer Interior", "Primer Exterior"])
       expect(names).not.toContain(oldName);
     expect(names).toContain("WetherSheet");
-    expect(fixedSizes("WetherSheet")).toEqual(["Bucket", "Gallon", "Quarter"]);
-    const grams = [100, 200, 300, 500, 600, 700, 800, 900, 1000];
-    expect(fixedSizes("Sunehri")).toEqual(grams.map(g => g + " g"));
-    expect(categorySizes("Sunehri").map(size => packDefaults(size))).toEqual(
+    expect(fixedSizes("WetherSheet")).toEqual(["Balti", "Gallon", "Quarter"]);
+    expect(names).not.toContain("Sunehri");
+    const grams = [100, 500, 1000];
+    expect(fixedSizes("Sunyre")).toEqual(grams.map(g => g + " g"));
+    expect(categorySizes("Sunyre").map(size => packDefaults(size))).toEqual(
       grams.map(g => ({ symbol: "kg", capacity: g / 1000, measured: true })),
     );
     for (const [name, sizes] of Object.entries({
@@ -663,19 +664,28 @@ describe("PaintPro transactional operations", () => {
       "Aluminium Paint": ["Pound", "Quarter"],
       "Sealer": ["Gallon", "Quarter"],
       "Wall Sealer": ["Gallon", "Quarter"],
-      "Regmal": Array.from({length:10}, (_, i) => `${i+1} ft`),
+      Gilo: ["1000 g", "500 g", "100 g"],
+      Neel: ["1 kg"],
+      Chuna: ["1 kg"],
+      "Patta Regmal": ["1 ft"],
+      "Waterproof Regmal": ["Piece"],
+      Turpentine: ["Small", "Medium", "Large"],
+      Roller: ["Piece"],
+      "Roll Buff": ["Piece"],
       "Chonnatube": ["Piece"],
-      "Stick Roller": ["2 ft", "3 ft"],
-      "Thinners & Solvents": ["Quarter", "Gallon"],
+      "Stick Roller": ["3 m", "4 m"],
+      "Paint Spray": ["250 ml", "300 ml", "400 ml", "450 ml"],
+      Thinners: ["Quarter", "Gallon"],
       "Lacquer": ["Quarter", "Gallon"],
       "Undercoat Primer": ["Quarter", "Gallon"],
+      "Red Ox": ["Gallon", "Quarter"],
       "Paint Remover": ["Quarter", "Gallon"],
-      "Interior Primer": ["Gallon", "Quarter", "Bucket"],
-      "Interior Wall Putty": ["Quarter", "Gallon", "Bucket"],
-      "Exterior Wall Putty": ["Quarter", "Gallon", "Bucket"],
-      "Exterior Primer": ["Gallon", "Quarter", "Bucket"],
+      "Interior Primer": ["Gallon", "Quarter", "Balti"],
+      "Interior Wall Putty": ["Quarter", "Gallon", "Balti"],
+      "Exterior Wall Putty": ["Quarter", "Gallon", "Balti"],
+      "Exterior Primer": ["Gallon", "Quarter", "Balti"],
       "Aqua Stainmree": ["Gallon", "Quarter"],
-      "SUNRISE Flexi Coat Paint": ["Gallon", "Bucket"],
+      "SUNRISE Flexi Coat Paint": ["Gallon", "Balti"],
       "Varnish": ["Quarter", "Gallon", "Pound"],
       "Polyurethane Varnish": ["Quarter"],
     })) {
@@ -683,11 +693,94 @@ describe("PaintPro transactional operations", () => {
       expect(categorySizes(name)).toEqual(sizes);
       expect(fixedSizes(name)).toEqual(sizes);
     }
+    expect(names).not.toContain("Thinners & Solvents");
+    expect(fixedSizes("Thinners & Solvents")).toEqual(["Quarter", "Gallon"]);
     expect(names).not.toContain("Oil");
     expect(names).not.toContain("Spray Paint");
     expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(
       names.length,
     );
+  });
+  it("quotes current rates without posting a sale, reserving stock or writing ledger entries", async()=>{
+    const {s,customer,variant}=await fixture(0);
+    await s.db.customerPrice.create({data:{customerId:customer.id,variantId:variant.id,price:12500}});
+    const before=await s.snapshot();
+    const cart={items:[{variantId:variant.id,quantity:2.5}],prices:[15000],name:"Walk-in <Buyer>",discount:25};
+    const quote=await s.estimate(cart);
+    expect(quote).toMatchObject({subtotal:37500,discount:2500,total:35000});
+    expect(quote.items[0]).not.toHaveProperty("cost");
+    for(const format of ["A4","A5","58","80"]){
+      const doc=estimateHtml(quote,await s.settings(),"EST-TEST",new Date(),format);
+      expect(doc).toContain("ESTIMATE · EST-TEST");
+      expect(doc).toContain("Walk-in &lt;Buyer&gt;");
+      expect(doc).toContain("PKR 350.00");
+      expect(doc).not.toContain("Outstanding");
+    }
+    await expect(s.estimate({...cart,customerId:customer.id})).rejects.toThrow("Prices changed");
+    const special=await s.estimate({...cart,customerId:customer.id,prices:[12500]});
+    expect(special).toMatchObject({customer:"Test Customer",total:28750});
+    await expect(s.estimate({...cart,discount:400})).rejects.toThrow("Discount exceeds");
+    await expect(s.estimate({...cart,payment:{amount:1}})).rejects.toThrow();
+    expect(await s.snapshot()).toEqual(before);
+  });
+  it("prints purchase totals, part payments and pending orders separately",async()=>{
+    const {s,supplier,variant,account}=await fixture();
+    await s.db.supplier.update({where:{id:supplier.id}, data:{name:"A & B <Store>"}});
+    const values={supplierId:supplier.id,items:[{variantId:variant.id,quantity:3,price:100}],discount:5,charges:2};
+    const bill=await s.purchase({...values,terms:"Udhaar",payment:{amount:100,accountId:account.id}});
+    const order=await s.purchase({...values,status:"ORDERED",payment:{amount:0}});
+    for(const size of ["A4","A5","58","80"]){
+      const html=await purchaseBillHtml(s,bill.id,size);
+      expect(html).toContain("Purchase bill · "+bill.number);
+      expect(html).toContain("A &amp; B &lt;Store&gt;");
+      expect(html).toContain("PKR 297.00");
+      expect(html).toContain("PKR 197.00");
+      expect(html).toContain("Test Paint");
+      const pending=await purchaseBillHtml(s,order.id,size);
+      expect(pending).toContain("Purchase order · "+order.number);
+      expect(pending).not.toContain("Outstanding");
+    }
+  });
+  it("buys and sells every category size with independent stock", async () => {
+    const {s, supplier, account} = await fixture();
+    const units = await s.db.unit.findMany();
+    const categories = await s.db.category.findMany();
+    const ids = new Set<number>();
+    for (const category of categories) {
+      const sizes = category.name === "Test Category" ? ["Custom box"] : categorySizes(category.name);
+      expect(sizes.length, category.name).toBeGreaterThan(0);
+      const packs = sizes.map(packageSize => {
+        const defaults = packDefaults(packageSize, category.name);
+        const symbol = defaults.symbol.toLowerCase();
+        if (packageSize === "Balti") expect(symbol).toBe("balti");
+        const unit = units.find(u => u.symbol.toLowerCase() === symbol);
+        expect(unit, category.name + " " + packageSize).toBeDefined();
+        return {packageSize, unitId:unit!.id, capacity:defaults.capacity || 1, quantity:3, cost:10, retail:20};
+      });
+      const values = {categoryId:category.id, name:"QA "+category.name, packs};
+      const result = await s.saveMaster({entity:"purchaseProduct",values}) as {id:number;lines:{variantId:number;quantity:number;price:number}[]};
+      expect(result.lines, category.name).toHaveLength(sizes.length);
+      await s.purchase({supplierId:supplier.id, items:result.lines, payment:{amount:0}});
+      const items = result.lines.map(({variantId}) => ({variantId, quantity:1}));
+      await s.sale({mode:"Retail",items,payment:{amount:20*items.length,accountId:account.id}});
+      for (const {variantId} of items) {
+        expect(ids.has(variantId), category.name).toBe(false);
+        ids.add(variantId);
+      }
+    }
+    expect(await s.db.stockBalance.count({where:{variantId:{in:[...ids]},quantity:2000}})).toBe(ids.size);
+    console.log("Categories tested:", categories.map(c=>c.name).join(", "), "Packs:", ids.size);
+  }, 60000);
+  it("renames Sunehri to Sunyre without changing product links or stock", async () => {
+    const f = await fixture();
+    const category = await f.s.db.category.update({where:{name:"Sunyre"},data:{name:"Sunehri"}});
+    await f.s.db.product.update({where:{id:f.product.id},data:{categoryId:category.id}});
+    await f.s.db.$executeRawUnsafe("DELETE FROM _app_migrations WHERE name = '202612210001_rename_sunyre'");
+    await f.s.db.$disconnect();
+    f.s.db = await initialize(f.file, f.migrations);
+    const product = await f.s.db.product.findUniqueOrThrow({where:{id:f.product.id},include:{category:true}});
+    expect(product.category).toMatchObject({id:category.id,name:"Sunyre"});
+    expect(await f.s.db.stockBalance.findUniqueOrThrow({where:{variantId:f.variant.id}})).toMatchObject({quantity:20000});
   });
   it("creates a purchase product and pack together without posting stock", async () => {
     const f = await fixture();
@@ -756,7 +849,7 @@ describe("PaintPro transactional operations", () => {
       );
       const gallon = await make("Gallon", 100);
       const quarter = await make("Quarter", 30);
-      await make(paint ? "Pound" : "Bucket", 50);
+      await make(paint ? "Pound" : "Balti", 50);
       await f.s.purchase({
         supplierId: f.supplier.id,
         status: "RECEIVED",
@@ -1749,7 +1842,7 @@ describe("Shade purchasing", () => {
     const category = await f.s.db.category.findFirstOrThrow({
       where: { name: "Distemper" },
     });
-    const packs = ["Bucket", "Gallon", "Quarter"].map((packageSize, index) => ({
+    const packs = ["Balti", "Gallon", "Quarter"].map((packageSize, index) => ({
       packageSize,
       unitId: f.unit.id,
       quantity: 10,
@@ -1808,7 +1901,7 @@ describe("Shade purchasing", () => {
       payment: { amount: 9000, accountId: f.account.id },
     });
     expect(await invoiceHtml(f.s, sale.id, "A5")).toContain(
-      "Sky Blue · 0103 · Bucket",
+      "Sky Blue · 0103 · Balti",
     );
     const inventory = await report(f.s, {
       name: "Colour-wise inventory",
@@ -1817,7 +1910,7 @@ describe("Shade purchasing", () => {
     });
     expect(inventory.rows).toHaveLength(6);
     expect(
-      inventory.rows.find((i) => i.Shade === "0103" && i.Package === "Bucket")
+      inventory.rows.find((i) => i.Shade === "0103" && i.Package === "Balti")
         ?.Stock,
     ).toBe(8);
     expect(inventory.rows.filter((i) => i.Stock === 10)).toHaveLength(5);
@@ -1965,15 +2058,18 @@ describe("Category packaging suggestions",()=>{
     expect(packDefaults("3 ft", "Stick Roller")).toMatchObject({symbol:"pc",capacity:1});
     expect(packDefaults("Piece", "Chonnatube")).toMatchObject({symbol:"pc",capacity:1});
     expect(packDefaults("1 L tin")).toMatchObject({symbol:"L",capacity:1});
-    expect(packDefaults("400 ml")).toMatchObject({symbol:"L",capacity:0.4});
+    for (const ml of [250, 300, 400, 450])
+      expect(packDefaults(ml + " ml", "Paint Spray")).toEqual({symbol:"L",capacity:ml/1000,measured:true});
     expect(packDefaults("250 g")).toMatchObject({symbol:"kg",capacity:0.25});
     expect(packDefaults("20 kg")).toMatchObject({symbol:"kg",capacity:20});
-    expect(fixedSizes("Paint")).toEqual(["Bucket","Gallon","Quarter","Pound"]);
-    expect(categorySizes("Turpentine")).toContain("10 L");
-    expect(categorySizes("Primer")).toEqual(["Quarter", "Gallon", "Bucket", "1 L", "4 L", "16 L"]);
+    expect(fixedSizes("Paint")).toEqual(["Balti","Gallon","Quarter","Pound"]);
+    for (const size of categorySizes("Turpentine"))
+      expect(packDefaults(size, "Turpentine")).toEqual({symbol:"pc",capacity:1,measured:true});
+    expect(packDefaults("10 L", "Turpentine").symbol).toBe("L");
+    expect(categorySizes("Primer")).toEqual(["Quarter", "Gallon", "Balti", "1 L", "4 L", "16 L"]);
     expect(categorySizes("Wall Putty & Fillers")).toContain("40 kg");
     expect(categorySizes("Roll Buff")).toContain("Piece");
-    expect(fixedSizes("Distemper")).toEqual(["Bucket","Gallon","Quarter"]);
+    expect(fixedSizes("Distemper")).toEqual(["Balti","Gallon","Quarter"]);
     expect(categorySizes("My own category")).toEqual([]);
   });
   it("receives standard and custom brush widths without combining their stock",async()=>{
@@ -1992,4 +2088,85 @@ describe("Category packaging suggestions",()=>{
     }
     expect((await f.s.saveMaster({entity:"purchaseProduct",values})).id).toBe(saved.id);
   });
+});
+
+it("keeps Balti counts separate from litres", () => {
+  const balti = {symbol:"balti",dimension:"volume"};
+  const litre = {symbol:"L",dimension:"volume"};
+  expect(compatiblePackUnits(balti,litre)).toBe(false);
+  expect(compatiblePackUnits(litre,balti)).toBe(false);
+  expect(compatiblePackUnits(litre,litre)).toBe(true);
+});
+
+it("deletes only the confirmed stock balance and supports restocking", async () => {
+  const {s, variant, sale} = await fixture(3);
+  const variantId = variant.id;
+  const remove = (expectedQuantity:number) => s.execute("deleteStock", {variantId,expectedQuantity});
+  await sale();
+  await expect(remove(3000)).rejects.toThrow("Stock changed");
+  await remove(2000);
+  expect(await s.db.stockBalance.findUnique({where:{variantId}})).toBeNull();
+  expect(await s.db.saleItem.count({where:{variantId}})).toBe(1);
+  const ledger = await s.db.stockMovement.aggregate({where:{variantId},_sum:{quantity:true}});
+  expect(ledger._sum.quantity).toBe(0);
+  await expect(remove(2000)).rejects.toThrow("Stock changed");
+  await s.adjustment({variantId,quantity:4,reason:"Restock"});
+  expect((await s.db.stockBalance.findUniqueOrThrow({where:{variantId}})).quantity).toBe(4000);
+});
+
+it("prices Patta Regmal purchases and sales by the foot", async () => {
+  const {s,supplier,account} = await fixture();
+  const category = await s.db.category.findUniqueOrThrow({where:{name:"Patta Regmal"}});
+  const unit = await s.db.unit.findFirstOrThrow({where:{symbol:"ft"}});
+  expect(packDefaults("1 ft",category.name)).toEqual({symbol:"ft",capacity:1,measured:true});
+  const pack = await s.saveMaster({entity:"purchaseProduct",values:{
+    categoryId:category.id,name:"Fine Regmal",brandName:"Test Brand",
+    packs:[{packageSize:"1 ft",unitId:unit.id,capacity:1,quantity:12.5,cost:10,retail:20}]
+  }}) as {id:number;lines:{variantId:number;quantity:number;price:number}[]};
+  const purchase=await s.purchase({supplierId:supplier.id,items:pack.lines,payment:{amount:0}});
+  expect((await s.db.purchase.findUniqueOrThrow({where:{id:purchase.id}})).total).toBe(12500);
+  const sale=await s.sale({mode:"Retail",items:[{variantId:pack.id,quantity:5}],payment:{amount:100,accountId:account.id}});
+  expect((await s.db.sale.findUniqueOrThrow({where:{id:sale.id}})).total).toBe(10000);
+  expect((await s.db.stockBalance.findUniqueOrThrow({where:{variantId:pack.id}})).quantity).toBe(7500);
+});
+
+it.each([
+  ["Waterproof Regmal","Piece"],
+  ["Turpentine","Medium"],
+  ["Roller","Piece"],
+  ["Roll Buff","Piece"],
+  ["Stick Roller","3 m"],
+  ["Stick Roller","4 m"],
+])("prices %s purchases and sales by the piece", async (name, packageSize) => {
+  const {s,supplier,account} = await fixture();
+  const category = await s.db.category.findUniqueOrThrow({where:{name}});
+  const unit = await s.db.unit.findFirstOrThrow({where:{symbol:"pc"}});
+  expect(packDefaults(packageSize,category.name)).toEqual({symbol:"pc",capacity:1,measured:true});
+  const pack = await s.saveMaster({entity:"purchaseProduct",values:{
+    categoryId:category.id,name:"Test "+name,brandName:"Test Brand",
+    packs:[{packageSize,unitId:unit.id,capacity:1,quantity:12,cost:10,retail:20}]
+  }}) as {id:number;lines:{variantId:number;quantity:number;price:number}[]};
+  const purchase=await s.purchase({supplierId:supplier.id,items:pack.lines,payment:{amount:0}});
+  expect((await s.db.purchase.findUniqueOrThrow({where:{id:purchase.id}})).total).toBe(12000);
+  await expect(s.adjustment({variantId:pack.id,quantity:0.5,reason:"Check"})).rejects.toThrow("whole pieces");
+  const sale=await s.sale({mode:"Retail",items:[{variantId:pack.id,quantity:5}],payment:{amount:100,accountId:account.id}});
+  expect((await s.db.sale.findUniqueOrThrow({where:{id:sale.id}})).total).toBe(10000);
+  expect((await s.db.stockBalance.findUniqueOrThrow({where:{variantId:pack.id}})).quantity).toBe(7000);
+});
+
+it.each(["Neel", "Chuna"])("prices %s purchases and sales by the kilogram", async (name) => {
+  const {s,supplier,account} = await fixture();
+  const category = await s.db.category.findUniqueOrThrow({where:{name}});
+  expect(categorySizes(category.name)).toEqual(["1 kg"]);
+  const unit = await s.db.unit.findFirstOrThrow({where:{symbol:"kg"}});
+  expect(packDefaults("1 kg",category.name)).toEqual({symbol:"kg",capacity:1,measured:true});
+  const pack = await s.saveMaster({entity:"purchaseProduct",values:{
+    categoryId:category.id,name:"Test "+name,brandName:"Test Brand",
+    packs:[{packageSize:"1 kg",unitId:unit.id,capacity:1,quantity:12.5,cost:10,retail:20}]
+  }}) as {id:number;lines:{variantId:number;quantity:number;price:number}[]};
+  const purchase=await s.purchase({supplierId:supplier.id,items:pack.lines,payment:{amount:0}});
+  expect((await s.db.purchase.findUniqueOrThrow({where:{id:purchase.id}})).total).toBe(12500);
+  const sale=await s.sale({mode:"Retail",items:[{variantId:pack.id,quantity:0.5}],payment:{amount:10,accountId:account.id}});
+  expect((await s.db.sale.findUniqueOrThrow({where:{id:sale.id}})).total).toBe(1000);
+  expect((await s.db.stockBalance.findUniqueOrThrow({where:{variantId:pack.id}})).quantity).toBe(12000);
 });

@@ -208,6 +208,7 @@ try {
   await goto("Purchases");
   await page.getByRole("button", { name: "New purchase" }).click();
   modal = page.getByRole("dialog");
+  await modal.getByRole("button",{name:/Purchase details/}).click();
   await modal.getByPlaceholder("Type a product name…").fill("interior");
   await modal.getByRole("option", { name: /QA Interior Paint/ }).click();
   await modal.getByLabel("Quantity", { exact: true }).fill("10");
@@ -287,6 +288,23 @@ try {
   await page.getByLabel("Discount type").selectOption("percent");
   await page.getByLabel("Discount", { exact: true }).fill("10");
   await page.screenshot({ path: path.join(directory, "pos-cart.png") });
+  const preQuote = await bridge("snapshot");
+  await page.getByRole("button",{name:"Estimate",exact:true}).click();
+  assert.equal(await page.locator(".cart-line").count(),0);
+  await page.getByLabel("Name on estimate").fill("Walk-in estimate");
+  await page.locator(".product-card").filter({hasText:"QA Interior Paint"}).first().click();
+  await page.keyboard.press("F9");
+  const preview = page.getByRole("dialog",{name:"Estimate preview"});
+  await preview.frameLocator("iframe").getByText(/Customer · Walk-in estimate/).waitFor();
+  await page.keyboard.press("F9");
+  assert.equal(await page.getByRole("button",{name:"Complete sale"}).count(),0);
+  await preview.getByRole("button",{name:"Done"}).click();
+  await page.getByRole("button",{name:"Sale",exact:true}).click();
+  assert.equal(await page.locator(".cart-line").count(),1);
+  assert.equal(await page.getByLabel("Discount",{exact:true}).inputValue(),"10");
+  const postQuote = await bridge("snapshot");
+  for (const key of ["sales","customers","variants","accounts","movements","audits"])
+    assert.deepEqual(postQuote[key],preQuote[key]);
   await page.getByRole("button", { name: "Process Sale" }).click();
   await page
     .locator(".pos-payment .grand-total")
@@ -783,6 +801,7 @@ try {
   await page.getByRole("button", { name: "New purchase" }).click();
   modal = page.getByRole("dialog");
   await modal.getByLabel("Purchase status").selectOption("ORDERED");
+  await modal.getByRole("button",{name:/Purchase details/}).click();
   await modal.getByPlaceholder("Type a product name…").fill("interior");
   await modal.getByRole("option", { name: /Updated Interior Paint/ }).click();
   await modal.getByLabel("Quantity", { exact: true }).fill("3");
@@ -951,6 +970,8 @@ try {
   await editor.getByLabel("Phone", { exact: true }).fill("03101234567");
   await editor.getByLabel("Brand", { exact: true }).fill("Direct brand");
   await click("Save changes");
+  assert.equal(await page.locator(".purchase-setup .badge").count(), 0);
+  assert.equal(await page.getByRole("button", {name:"Add pack", exact:true}).count(), 0);
   await click("New product & pack");
   assert.equal(await editor.locator("input[type=file]").count(), 0);
   assert.equal(
@@ -959,8 +980,39 @@ try {
   );
   const sizeCategory=editor.getByLabel("Category",{exact:true});
   const packField=name=>editor.getByLabel(name,{exact:true});
+  await sizeCategory.selectOption({label:"Paint Spray"});
+  await packField("Colour").fill("Blue");
+  await packField("Shade code").fill("123");
+  await sizeCategory.selectOption({label:"Turpentine"});
+  assert.deepEqual(await editor.locator(".pack-row strong").allTextContents(), ["Small", "Medium", "Large"]);
+  for (const size of ["Small", "Medium", "Large"]) {
+    assert.equal(await packField(size+" unit").locator("option:checked").innerText(),"pc");
+    assert.ok(await packField(size+" unit").isDisabled());
+  }
+  for (const label of [
+    "Interior Wall Putty", "Exterior Wall Putty", "Sealer", "Wall Sealer",
+    "Undercoat Primer", "Red Ox", "Paint Remover", "Varnish", "Aluminium Paint",
+    "Chonnatube", "Lacquer", "Polyurethane Varnish", "SUNRISE Flexi Coat Paint", "Thinners",
+    "Turpentine", "Roller", "Roll Buff", "Stick Roller", "Waterproof Regmal", "Patta Regmal", "Chuna", "Neel", "Gilo",
+  ]) {
+    await sizeCategory.selectOption({label});
+    if (label === "Red Ox")
+      assert.deepEqual(await editor.locator(".pack-row strong").allTextContents(), ["Gallon", "Quarter"]);
+    if (["Roller", "Roll Buff", "Stick Roller"].includes(label)) {
+      const sizes = label === "Stick Roller" ? ["3 m", "4 m"] : ["Piece"];
+      assert.deepEqual(await editor.locator(".pack-row strong").allTextContents(), sizes);
+      for (const size of sizes) {
+        assert.equal(await packField(size+" unit").locator("option:checked").innerText(),"pc");
+        assert.ok(await packField(size+" unit").isDisabled());
+        assert.equal(await packField(size+" quantity").getAttribute("step"),"1");
+      }
+    }
+    for (const field of ["Colour","Shade code","Preview"]) assert.equal(await packField(field).count(),0);
+  }
+  assert.deepEqual(await editor.locator(".pack-row strong").allTextContents(), ["1000 g", "500 g", "100 g"]);
   await sizeCategory.selectOption({label:"Brushes"});
-  assert.equal(await packField("2 inch capacity").inputValue(),"1");
+  for (const label of ["Colour", "Shade code", "Preview"]) assert.equal(await packField(label).count(), 0);
+  assert.equal(await editor.getByText("Capacity", {exact:true}).count(), 0);
   assert.equal(await packField("2 inch unit").locator("option:checked").innerText(),"pc");
   await editor.getByLabel("Product name").fill("Flat Brush");
   await packField("2 inch quantity").fill("6");
@@ -971,16 +1023,21 @@ try {
   await editor.getByRole("button",{name:"Add size",exact:true}).click();
   await packField("Custom 1 pack size").fill("3.5 inch");
   await sizeCategory.selectOption({label:"Paint Spray"});
-  assert.equal(await packField("500 ml capacity").inputValue(),"0.5");
-  assert.equal(await packField("500 ml unit").locator("option:checked").innerText(),"L");
-  assert.equal(await packField("500 ml quantity").inputValue(),"");
+  for (const label of ["Colour", "Shade code", "Preview"]) assert.equal(await packField(label).count(), 1);
+  assert.equal(await editor.getByText("Capacity", {exact:true}).count(), 0);
+  const spraySizes = ["250 ml", "300 ml", "400 ml", "450 ml"];
+  assert.deepEqual(await editor.locator(".pack-row strong").allTextContents(), spraySizes);
+  for (const size of spraySizes) {
+    assert.equal(await packField(size+" unit").locator("option:checked").innerText(),"L");
+    assert.equal(await packField(size+" quantity").inputValue(),"");
+  }
   assert.equal(await packField("Custom 1 pack size").count(),0);
   for (const label of ["Undercoat Primer", "Paint Remover"]) {
     await sizeCategory.selectOption({label});
     await packField("Quarter quantity").waitFor();
     await packField("Gallon quantity").waitFor();
-    assert.equal(await packField("500 ml quantity").count(),0);
-    assert.equal(await packField("Bucket quantity").count(),0);
+    assert.equal(await packField("250 ml quantity").count(),0);
+    assert.equal(await packField("Balti quantity").count(),0);
   }
   await editor.getByLabel("Product name").fill("Paint Remover");
   await packField("Quarter quantity").fill("4");
@@ -993,12 +1050,11 @@ try {
   await editor.getByLabel("Product name").fill("Direct enamel");
   await editor.getByLabel("Colour",{exact:true}).fill("Sky Blue");
   await editor.getByLabel("Shade code").fill("SB-103");
-  await editor.getByLabel("Gallon capacity").fill("4");
+  assert.equal(await editor.locator('[aria-label$=" capacity"]').count(), 0);
   await editor.getByLabel("Gallon quantity").fill("5");
   await editor.getByLabel("Gallon purchase price").fill("80");
   await editor.getByLabel("Gallon selling price").fill("120");
   await editor.getByLabel("Quarter quantity").fill("2");
-  await editor.getByLabel("Quarter capacity").fill("1");
   await editor.getByLabel("Quarter purchase price").fill("20");
   await editor.getByLabel("Quarter selling price").fill("35");
   await editor.getByText("Wholesale prices (optional)").click();
@@ -1012,8 +1068,13 @@ try {
   await page.screenshot({
     path: path.join(directory, "new-purchase-product.png"),
   });
+  assert.equal(await editor.getByLabel("Gallon (L)",{exact:true}).inputValue(),"4");
+  assert.equal(await editor.getByLabel("Quarter (L)",{exact:true}).inputValue(),"1");
   await click("Add to purchase");
+  assert.equal(await page.getByRole("dialog",{name:"New pack measurement"}).count(),0);
   await page.locator(".purchase-product-form").waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".purchase-dialog .line-editor, .purchase-adjustments").count(),0);
+  await editor.getByRole("button",{name:/Purchase details/}).click();
   assert.match(
     await page.locator(".purchase-product input").first().inputValue(),
     /Direct enamel.*Gallon/,
@@ -1023,10 +1084,12 @@ try {
     "5",
   );
   assert.equal(await page.getByLabel("Unit cost").first().inputValue(), "80");
+  await editor.getByRole("button",{name:/Purchase details/}).click();
   const fresh = (await bridge("snapshot")).variants.find(
     (v) => v.product.name === "Direct enamel" && v.packageSize==="Gallon",
   );
   assert.equal(fresh.stock?.quantity ?? 0, 0);
+  assert.equal(fresh.capacity, 4000);
   assert.equal(fresh.retail, 12000);
   assert.equal(fresh.wholesale, 10000);
   assert.equal(fresh.product.category.name, "Paint");
@@ -1186,7 +1249,7 @@ try {
   const size = editor.getByLabel("Package size / label", { exact: true });
   assert.deepEqual(await size.locator("option").allTextContents(), [
     "Select size",
-    "Bucket",
+    "Balti",
     "Gallon",
     "Quarter",
     "Pound",
@@ -1204,21 +1267,23 @@ try {
     .selectOption({ label: "Size test WetherSheet" });
   assert.deepEqual(await size.locator("option").allTextContents(), [
     "Select size",
-    "Bucket",
+    "Balti",
     "Gallon",
     "Quarter",
   ]);
   assert.equal(await size.inputValue(), "");
-  await size.selectOption("Bucket");
-  await editor.getByLabel("Capacity in base units").fill("20");
+  await size.selectOption("Balti");
+  assert.equal(await editor.getByLabel("Capacity in base units").count(),0);
   await page.screenshot({ path: path.join(directory, "pack-sizes.png") });
   await click("Save changes");
+  await editor.getByLabel("Balti (L)",{exact:true}).fill("20");
+  await click("Continue");
   await editor.waitFor({ state: "hidden" });
   assert(
     (await bridge("snapshot")).variants.some(
       (v) =>
         v.product.name === "Size test WetherSheet" &&
-        v.packageSize === "Bucket" &&
+        v.packageSize === "Balti" &&
         v.capacity === 20000,
     ),
   );

@@ -8,32 +8,69 @@ export function convertedQuantity(input: number, from: number, to: number) {
   return output <= 2147483647n ? Number(output) : 0;
 }
 
-const paint = ["Bucket", "Gallon", "Quarter", "Pound"];
-const distemper = ["Bucket", "Gallon", "Quarter"];
+// Balti counts containers. It has no fixed conversion to litres.
+export function compatiblePackUnits(a: {dimension:string; symbol:string}, b: {dimension:string; symbol:string}) {
+  const container = (symbol:string) => /^(balti|bucket)$/i.test(symbol.trim());
+  return a.dimension === b.dimension && container(a.symbol) === container(b.symbol);
+}
+
+const paint = ["Balti", "Gallon", "Quarter", "Pound"];
+const distemper = ["Balti", "Gallon", "Quarter"];
 const regmal = Array.from({length: 10}, (_, i) => `${i + 1} ft`);
 
 // These categories have explicit store rules. Other categories use suggestions.
+export function pricedByKg(name?: string | null) {
+  return ["neel", "chuna"].includes(name?.trim().toLowerCase() ?? "");
+}
+
+const pieceSizes = new Map<string, readonly string[]>([
+  ["roller", ["Piece"]],
+  ["roll buff", ["Piece"]],
+  ["stick roller", ["3 m", "4 m"]],
+  ["waterproof regmal", ["Piece"]],
+  ["turpentine", ["Small", "Medium", "Large"]],
+]);
+
+export function pricedByPiece(name?: string, size?: string) {
+  const sizes = pieceSizes.get(name?.trim().toLowerCase() ?? "");
+  return !!sizes && (size === undefined || sizes.includes(size));
+}
+
 export function fixedSizes(name?: string): readonly string[] {
-  switch (name?.trim().toLowerCase()) {
-    case "stick roller":
-      return ["2 ft", "3 ft"];
+  if (pricedByKg(name)) return ["1 kg"];
+  const category = name?.trim().toLowerCase() ?? "";
+  const pieces = pieceSizes.get(category);
+  if (pieces) return pieces;
+  switch (category) {
+    case "paint spray":
+    case "spray paint":
+      return ["250 ml", "300 ml", "400 ml", "450 ml"];
+    case "patta regmal":
+      return ["1 ft"];
     case "regmal":
       return regmal;
     case "chonnatube":
       return ["Piece"];
     case "interior wall putty":
     case "exterior wall putty":
-      return ["Quarter", "Gallon", "Bucket"];
+      return ["Quarter", "Gallon", "Balti"];
     case "interior primer":
     case "exterior primer":
-      return ["Gallon", "Quarter", "Bucket"];
-    case "sunehri":
-      return ["100 g", "200 g", "300 g", "500 g", "600 g", "700 g", "800 g", "900 g", "1000 g"];
+      return ["Gallon", "Quarter", "Balti"];
+    case "gilo":
+      return ["1000 g", "500 g", "100 g"];
+    case "sunyre":
+      return ["100 g", "500 g", "1000 g"];
+    case "red ox":
+    case "red ox primer":
+    case "red oxide primer":
+      return ["Gallon", "Quarter"];
     case "metallic finish":
     case "lacquer":
     case "undercoat primer":
     case "paint remover":
     case "thinner":
+    case "thinners":
     case "thinners & solvents":
     case "matt finish":
       return ["Quarter", "Gallon"];
@@ -44,7 +81,7 @@ export function fixedSizes(name?: string): readonly string[] {
     case "aqua stainmree":
       return ["Gallon", "Quarter"];
     case "sunrise flexi coat paint":
-      return ["Gallon", "Bucket"];
+      return ["Gallon", "Balti"];
     case "varnish":
       return ["Quarter", "Gallon", "Pound"];
     case "polyurethane varnish":
@@ -74,19 +111,15 @@ const brushes = [
   "5 inch",
 ];
 const rollers = ["2 inch", "4 inch", "6 inch", "7 inch", "9 inch", "12 inch"];
-const liquids = ["250 ml", "500 ml", "1 L", "4 L", "Bucket"];
-const powders = ["100 g", "250 g", "500 g", "1 kg", "2 kg", "5 kg"];
+const liquids = ["250 ml", "500 ml", "1 L", "4 L", "Balti"];
 const putty = ["500 g", "1 kg", "5 kg", "10 kg", "20 kg", "25 kg", "40 kg"];
-const solvents = ["250 ml", "500 ml", "1 L", "4 L", "5 L", "10 L", "20 L", "Bucket"];
 const varnish = ["Quarter", "Gallon", ...liquids];
-const primer = ["Quarter", "Gallon", "Bucket", "1 L", "4 L", "16 L"];
+const primer = ["Quarter", "Gallon", "Balti", "1 L", "4 L", "16 L"];
 const suggestions: Record<string, readonly string[]> = {
   brush: brushes,
   brushes: brushes,
   "paint brushes": brushes,
-  roller: rollers,
   rollers: rollers,
-  "roll buff": [...rollers, "Piece"],
   "brushes, rollers & tools": [
     "1 inch",
     "2 inch",
@@ -96,26 +129,17 @@ const suggestions: Record<string, readonly string[]> = {
     "9 inch",
     "Piece",
   ],
-  "paint spray": ["200 ml", "300 ml", "400 ml", "450 ml", "500 ml"],
-  "spray paint": ["200 ml", "300 ml", "400 ml", "450 ml", "500 ml"],
   "wall putty": putty,
   "wall putty & fillers": putty,
-  neel: ["10 g", "25 g", "50 g", "100 g", "250 g", "500 g", "1 kg"],
-  chuna: ["1 kg", "5 kg", "10 kg", "20 kg", "25 kg", "50 kg"],
-  gilo: powders,
-  "red ox": powders,
-  turpentine: solvents,
-  tanker: ["1 L", "5 L", "10 L", "20 L", "Bucket"],
   primer: primer,
   "primers & sealers": primer,
-  "red oxide primer": primer,
   "synthetic varnish": varnish,
   "wood stains & varnishes": varnish,
   "interior emulsion": distemper,
   "exterior paint": distemper,
   "enamel paint": [...paint, "250 ml", "500 ml", "1 L", "4 L"],
-  waterproofing: ["1 kg", "5 kg", "20 kg", "1 L", "4 L", "16 L", "Bucket"],
-  "tints & colorants": ["50 ml", "100 ml", "250 ml", "500 ml", "1 L", "Bucket"],
+  waterproofing: ["1 kg", "5 kg", "20 kg", "1 L", "4 L", "16 L", "Balti"],
+  "tints & colorants": ["50 ml", "100 ml", "250 ml", "500 ml", "1 L", "Balti"],
 };
 export function categorySizes(name?: string): readonly string[] {
   const fixed = fixedSizes(name);
@@ -127,15 +151,25 @@ export function categorySizes(name?: string): readonly string[] {
       : [];
 }
 
+// Editable suggestions for new purchase rows only. Saved pack capacities take precedence.
+export function purchaseCapacity(size: string, symbol: string) {
+  const label = size.trim().toLowerCase();
+  if (symbol === "L" && label === "gallon") return 4;
+  if (symbol === "kg" && label === "pound") return 0.454;
+  return 1;
+}
+
 // The dimension printed on a tool is not a pack capacity.
 export function packDefaults(size: string, category?: string): {
   symbol: string;
   capacity: number | "";
   measured: boolean;
 } {
-  if (category?.trim().toLowerCase() === "regmal" && regmal.includes(size))
+  if (pricedByPiece(category, size))
+    return { symbol: "pc", capacity: 1, measured: true };
+  if (["regmal", "patta regmal"].includes(category?.trim().toLowerCase() ?? "") && regmal.includes(size))
     return { symbol: "ft", capacity: parseInt(size, 10), measured: true };
-  const match = /^(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?:\s+(?:tin|can|bottle|pack|bag|bucket|jar|drum|box|pouch|tub))?$/i.exec(size.trim());
+  const match = /^(\d+(?:\.\d+)?)\s*(ml|l|g|kg)(?:\s+(?:tin|can|bottle|pack|bag|balti|bucket|jar|drum|box|pouch|tub))?$/i.exec(size.trim());
   if (match) {
     const unit = match[2].toLowerCase();
     return {
@@ -144,6 +178,8 @@ export function packDefaults(size: string, category?: string): {
       measured: true,
     };
   }
+  if (/^balti$/i.test(size))
+    return { symbol: "balti", capacity: "", measured: false };
   if (/^(bucket|quarter|gallon|pound)$/i.test(size))
     return {
       symbol: size.toLowerCase() === "pound" ? "kg" : "L",

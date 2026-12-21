@@ -6,7 +6,7 @@
 2. In Settings, enter shop identity, currency, contact details, logo and receipt footer. Changing the currency code changes display; it does not convert existing financial amounts. Set the currency before recording transactions.
 3. Add categories. Enter the product name and optional brand under Products, then add each packaging size separately.
 4. Enter purchase cost, retail and wholesale prices, and minimum stock for each packaging variant.
-5. Set actual package capacity in the unit's base measurement. A 20-liter bucket has capacity 20; a 16-liter bucket has capacity 16. Never use the word “bucket” as a capacity assumption.
+5. Set actual package capacity in the unit's base measurement. A 20-liter Balti has capacity 20; a 16-liter Balti has capacity 16. Never use the word “Balti” as a capacity assumption.
 6. Create suppliers and customers. Enter opening balances once. Select a registered customer for Udhaar or partial payments. Walk-in sales require full payment. Add staff with the appropriate roles.
 
 ## Buying multiple shades
@@ -21,14 +21,16 @@ Use **Reports → Colour-wise inventory** to see current counts by shade and pac
 
 In **New purchase → New product & pack**, select a category and fill only the rows you need. Brush and roller widths are labels. A 2 inch brush counts as one piece. A 500 ml pack is recorded as 0.5 L and a 250 g pack as 0.25 kg. Check the actual label before purchase.
 
-For suggested sizes, use **Add size** if your brand has another pack. Enter its label, capacity, unit and prices. Saved sizes appear when you choose the same product, brand and shade again. In Products, type a custom size or choose a suggestion. The fixed Paint, Paint Oil, Distemper and WetherSheet lists remain unchanged.
+New purchases suggest 1 L for Quarter, 4 L for Gallon and 0.454 kg for Pound. If a pack differs, change the amount shown below the size rows before adding it. Saved packs keep their original measurements.
+
+For suggested sizes, use **Add size** if your brand has another pack. Enter its label, unit and prices. Saved sizes appear when you choose the same product, brand and shade again. In Products, type a custom size or choose a suggestion. The fixed Paint, Paint Oil, Distemper and WetherSheet lists remain unchanged.
 
 
-In Categories, open a category, then select **Add package** for an existing product. Paint and Paint Oil offer Bucket, Gallon, Quarter and Pound. Distemper and WetherSheet offer Bucket, Gallon and Quarter. Choose the unit and enter the actual capacity printed on the pack. Save each size separately with its own prices and stock. Purchases and Point of Sale use these same packs.
+In Categories, open a category, then select **Add package** for an existing product. Paint and Paint Oil offer Balti, Gallon, Quarter and Pound. Distemper and WetherSheet offer Balti, Gallon and Quarter. Choose the unit and enter the actual capacity printed on the pack. Save each size separately with its own prices and stock. Purchases and Point of Sale use these same packs.
 
 ## Quantities and money
 
-Quantities refer to the selected packaging variant and allow three decimal places. For a one-liter variant, 0.05 means 50 mL. For a 20-liter bucket variant, 0.05 means one liter of that bucket. Capacity is used when converting packages. Prices are per selected variant unit, in the configured currency, with two decimal places.
+Quantities refer to the selected packaging variant and allow three decimal places. For a one-liter variant, 0.05 means 50 mL. For a 20-liter Balti variant, 0.05 means one liter of that Balti. Capacity is used when converting packages. Prices are per selected variant unit, in the configured currency, with two decimal places.
 
 Opening inventory is valued using the purchase cost entered on its variant. Purchases include discounts and additional charges in landed cost and update weighted average cost. Completed sales preserve their own historical costs, so later price edits do not rewrite previous gross profit.
 
@@ -37,6 +39,15 @@ Opening inventory is valued using the purchase cost entered on its variant. Purc
 Create a supplier, then use Purchases → New purchase. Choose **New product & pack** to select the category, enter a name, check the supplier’s brand and enter the packaging, quantity and per-pack prices. An empty wholesale price uses the selling price. **Add to purchase** saves the product and pack in the catalog. Stock increases only when you receive the purchase. Select products, quantities, costs, any discount and additional charges. Choose **Cash** to pay the full total now. The amount updates automatically. Choose **Udhaar** to leave the full amount due or enter a partial payment. Check the supplier balance shown for this purchase. For any immediate payment, select the payment method and account before clicking **Receive purchase**.
 
 Choose **Purchase order** when the goods have not arrived. Orders do not change stock or supplier debt. Click **Receive** once the goods arrive. Orders cannot be received twice. Record payment for a previously ordered delivery through supplier Udhaar.
+
+## Give a customer an estimate
+
+1. Open **Point of Sale** and choose **Estimate** above the cart. The **Sale** tab keeps its own cart while you stay on this page.
+2. Select an existing customer to use their saved rates, or enter a walk-in name without creating a customer. Add products, set quantities and apply a discount if permitted.
+3. Choose **Preview estimate** or press **F9**. Check the total, then **Print** or **Save PDF** if the customer wants a copy.
+4. Close the preview to edit the draft. Choose **New estimate** to clear it. Leaving POS discards the draft.
+
+Estimates do not reserve stock, record sales, change cash or customer balances, or use invoice numbers. Keep a PDF if you need a copy later. To confirm a purchase, switch to **Sale** and enter the confirmed items.
 
 ## Sell at the counter
 

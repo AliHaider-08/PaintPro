@@ -11,7 +11,7 @@ import fs from "node:fs";
 import { initialize } from "./database";
 import { StoreService, billingSchema } from "./service";
 import { backup, restore, publishRecovery, matchesSnapshot, pruneBackups, type Snapshot } from "./backups";
-import { invoiceHtml, reportHtml, documentHtml } from "./printing";
+import { invoiceHtml, purchaseBillHtml, estimateHtml, reportHtml, documentHtml } from "./printing";
 import { fitPrintLayout } from "./print-layout";
 import { report } from "./reports";
 import { z } from "zod";
@@ -190,25 +190,46 @@ async function dispatch(
     return true;
   }
   if (action === "report") return report(service, payload);
+  if (action === "estimate") {
+    const p = z.object({
+      cart: z.unknown(),
+      reference: z.string().uuid(),
+      createdAt: z.string().datetime(),
+      format: z.enum(["A4", "A5", "58", "80"]),
+      operation: z.enum(["preview","print","pdf"]),
+    }).parse(payload);
+    const quote = await service.estimate(p.cart);
+    const settings = await service.settings();
+    const reference = "EST-" + p.reference.slice(0,8).toUpperCase();
+    const html = estimateHtml(quote, settings, reference, new Date(p.createdAt), p.format);
+    if (p.operation === "preview") return html;
+    const options = billingSchema.parse(settings);
+    if (p.operation === "print") await checkPrinter(window, options.printerName);
+    return outputHtml(window, html, p.format, p.operation, reference, options);
+  }
   if (action === "invoice") {
     const p = z
       .object({
+        kind: z.enum(["sale","purchase"]).default("sale"),
         id: z.number().int().positive(),
         format: z.enum(["A4", "A5", "58", "80"]).default("A4"),
       })
       .parse(payload);
-    return invoiceHtml(service, p.id, p.format);
+    return (p.kind === "purchase" ? purchaseBillHtml : invoiceHtml)(service, p.id, p.format);
   }
   if (action === "print") {
     const p = z
       .object({
+        kind: z.enum(["sale","purchase"]).default("sale"),
         id: z.number().int().positive(),
         format: z.enum(["A4", "A5", "58", "80"]),
         operation: z.enum(["print", "pdf"]),
       })
       .parse(payload);
-    const html = await invoiceHtml(service, p.id, p.format);
-    const { number } = await service.db.sale.findUniqueOrThrow({where:{id:p.id},select:{number:true}});
+    const purchase = p.kind === "purchase";
+    const html = await (purchase ? purchaseBillHtml : invoiceHtml)(service, p.id, p.format);
+    const query = {where:{id:p.id},select:{number:true as const}};
+    const { number } = purchase ? await service.db.purchase.findUniqueOrThrow(query) : await service.db.sale.findUniqueOrThrow(query);
     const options = billingSchema.parse(await service.settings());
     if (p.operation === "print")
       await checkPrinter(window, options.printerName);
@@ -217,7 +238,7 @@ async function dispatch(
       html,
       p.format,
       p.operation,
-      `Invoice-${number.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+      `${purchase ? "Purchase" : "Invoice"}-${number.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
       options,
     );
   }
@@ -532,6 +553,7 @@ app.on("second-instance", () => {
 const writes = new Set([
   "saveMaster",
   "sale",
+  "deleteStock",
   "deleteCatalogItem",
   "deleteSale",
   "restoreSale",
