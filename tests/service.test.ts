@@ -97,6 +97,56 @@ async function fixture(stock = 20) {
   };
 }
 describe("PaintPro transactional operations", () => {
+  it("keeps compact balances and targeted histories equivalent to the full snapshot", async () => {
+    const f = await fixture();
+    const first = await f.sale(2, 100);
+    for (let i=0;i<12;i++) await f.sale();
+    const product = await f.s.db.saleItem.findFirstOrThrow({where:{saleId:first.id}});
+    await f.s.db.sale.update({where:{id:first.id},data:{createdAt:new Date("2020-01-01T12:00:00Z")}});
+    const credit = await f.s.returnInvoice({
+      type:"SALE", invoiceId:first.id, reason:"Partial return", accountId:f.account.id,
+      items:[{itemId:product.id,quantity:1}],
+    });
+    await f.s.purchase({supplierId:f.supplier.id,items:[{variantId:f.variant.id,quantity:2,price:90}],
+      payment:{amount:100,accountId:f.account.id}});
+    const full = await f.s.snapshot();
+    const compact = await f.s.snapshot(true);
+    expect(compact.sales).toHaveLength(5);
+    expect(compact.movements).toHaveLength(0);
+    expect(compact.customers[0].balance).toBe(full.customers[0].balance);
+    expect(compact.suppliers[0].balance).toBe(full.suppliers[0].balance);
+    for(const kind of ["sale","purchase"]){
+      const bills = kind==="sale" ? full.sales : full.purchases;
+      const history:any = await f.s.history({kind});
+      const index = history[kind+"s"];
+      expect(index.map(b=>b.outstanding)).toEqual(bills.map(b=>b.outstanding));
+      expect(index[0].payments).toBeUndefined();
+      const detail:any = await f.s.history({kind,id:bills[0].id});
+      expect(detail.selectedInvoice).toEqual(bills[0]);
+      if (kind==="sale") expect(index.at(-1).items[0].returned).toBe(1000);
+    }
+    const statement:any = await f.s.history({kind:"customer",id:f.customer.id});
+    expect(statement.sales).toEqual(full.sales);
+    expect(statement.party.payments).toHaveLength(13);
+    const start:any = await f.s.history({kind:"salesPage"});
+    const end:any = await f.s.history({kind:"salesPage",page:1});
+    expect(start.sales).toHaveLength(12);
+    expect(end.sales.map(s=>s.id)).toEqual([first.id]);
+    expect(start.salesPage).toMatchObject({
+      count:13, page:0, total:195000,
+      due:full.sales.reduce((sum,sale)=>sum+sale.outstanding,0),
+    });
+    expect(end.salesPage).toEqual({...start.salesPage,page:1});
+    expect(statement.returns[0].id).toBe(credit.id);
+    const today = new Date().toLocaleDateString("en-CA");
+    for (const name of ["Daily sales","Retail sales","Product-wise sales"]) {
+      const daily = await report(f.s,{name,from:today,to:today});
+      expect(daily.rows[0]).toMatchObject({Returns:"PKR 150.00","Net sales":"PKR 1650.00"});
+    }
+    f.s.user = {...f.s.user,role:"Cashier",permissions:["sale"]};
+    await expect(f.s.history({kind:"sale"})).rejects.toThrow(/permission/);
+    expect((await f.s.snapshot(true)).sales).toHaveLength(0);
+  });
   it("catalog deletion removes unused packs and empty categories only for admins", async () => {
     const { s, variant } = await fixture(0);
     const { products: [product], categories } = await s.snapshot();
@@ -775,7 +825,7 @@ describe("PaintPro transactional operations", () => {
     const f = await fixture();
     const category = await f.s.db.category.update({where:{name:"Sunyre"},data:{name:"Sunehri"}});
     await f.s.db.product.update({where:{id:f.product.id},data:{categoryId:category.id}});
-    await f.s.db.$executeRawUnsafe("DELETE FROM _app_migrations WHERE name = '202612210001_rename_sunyre'");
+    await f.s.db.$executeRawUnsafe("DELETE FROM _app_migrations WHERE name >= '202612210001_rename_sunyre'");
     await f.s.db.$disconnect();
     f.s.db = await initialize(f.file, f.migrations);
     const product = await f.s.db.product.findUniqueOrThrow({where:{id:f.product.id},include:{category:true}});

@@ -6,6 +6,7 @@ await build({
   outdir: "dist-electron",
   outExtension: { ".js": ".cjs" },
   bundle: true,
+  minify: process.argv.includes("--client"),
   platform: "node",
   target: "node22",
   external: ["electron", "../generated/prisma"],

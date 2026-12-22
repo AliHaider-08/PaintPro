@@ -9,6 +9,7 @@ const actions = new Set([
   "lockPrivacy",
   "logout",
   "snapshot",
+  "history",
   "saveMaster",
   "sale",
   "deleteStock",

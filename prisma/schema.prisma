@@ -129,6 +129,8 @@ model StockMovement {
   userId Int
   createdAt DateTime @default(now())
   @@index([variantId,createdAt])
+  @@index([createdAt])
+  @@index([reference])
   @@map("stock_movements")
 }
 model StockAdjustment {
@@ -221,6 +223,7 @@ model Sale {
   payments SalePayment[]
   returns Return[]
   @@index([createdAt])
+  @@index([customerId])
   @@map("sales")
 }
 model SaleItem {
@@ -236,6 +239,7 @@ model SaleItem {
   cost Int
   total Int
   returnItems ReturnItem[]
+  @@index([saleId])
   @@map("sale_items")
 }
 model SalePayment {
@@ -249,6 +253,8 @@ model SalePayment {
   accountId Int
   reference String
   createdAt DateTime @default(now())
+  @@index([saleId])
+  @@index([customerId])
   @@map("sale_payments")
 }
 model Purchase {
@@ -268,6 +274,7 @@ model Purchase {
   payments PurchasePayment[]
   returns Return[]
   @@index([createdAt])
+  @@index([supplierId])
   @@map("purchases")
 }
 model PurchaseItem {
@@ -282,6 +289,7 @@ model PurchaseItem {
   landedCost Int
   total Int
   returnItems ReturnItem[]
+  @@index([purchaseId])
   @@map("purchase_items")
 }
 model PurchasePayment {
@@ -295,6 +303,8 @@ model PurchasePayment {
   accountId Int
   reference String
   createdAt DateTime @default(now())
+  @@index([purchaseId])
+  @@index([supplierId])
   @@map("purchase_payments")
 }
 model Color {
@@ -431,6 +441,9 @@ model Return {
   userId Int
   createdAt DateTime @default(now())
   items ReturnItem[]
+  @@index([saleId])
+  @@index([purchaseId])
+  @@index([createdAt])
   @@map("returns")
 }
 model ReturnItem {
@@ -445,6 +458,9 @@ model ReturnItem {
   total Int
   cost Int
   damaged Boolean @default(false)
+  @@index([saleItemId])
+  @@index([purchaseItemId])
+  @@index([returnId])
   @@map("return_items")
 }
 model AuditLog {

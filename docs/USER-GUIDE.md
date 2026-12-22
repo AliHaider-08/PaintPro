@@ -178,7 +178,7 @@ The database and backups contain business data and password hashes. Limit access
 
 ## Local and Google Drive backups
 
-Open Settings → Backup & restore. Choose a local folder on this PC. Back up now writes a checked store database and a project source ZIP. Automatic backups run daily while PaintPro is open. Export .db saves only a database snapshot.
+Open Settings → Backup & restore. Choose a local folder on this PC. Back up now writes a checked store database and a recovery ZIP. Automatic backups run daily while PaintPro is open. Export .db saves only a database snapshot.
 
 While PaintPro is running, it checks every minute for a missing daily backup and rechecks the latest managed snapshot and project ZIP every 15 minutes. Verification does not capture new transactions. Use Back up now after important changes and before closing the store. A damaged snapshot is preserved for investigation and PaintPro creates a replacement from the current store.
 
@@ -190,4 +190,4 @@ To enable Google Drive later, sign in to Google Drive for desktop on this comput
 
 Keep both folders private. The database contains business and account records. Files are not separately encrypted by PaintPro. Local retention applies to managed database snapshots. Review Drive storage and project ZIPs separately.
 
-For recovery, make the .db available locally, use Restore from backup and confirm with the admin password. Sign in with the restored credentials. Check the backup destinations after restoring. The ZIP is for rebuilding the software and includes RECOVERY.txt. It excludes secrets, installed dependencies, generated binaries and temporary files.
+For recovery, make the .db available locally, use Restore from backup and confirm with the admin password. Sign in with the restored credentials. Check the backup destinations after restoring. Keep your installer and database backups. The client ZIP contains RECOVERY.txt with instructions. Internal developer builds also include the project source in that ZIP.

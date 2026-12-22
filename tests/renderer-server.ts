@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { initialize } from "../electron/database";
 import { report } from "../electron/reports";
-import { purchaseBillHtml } from "../electron/printing";
+import { invoiceHtml, purchaseBillHtml } from "../electron/printing";
 import { StoreService } from "../electron/service";
 export { categorySizes, fixedSizes, packDefaults } from "../electron/category-sizes";
 export async function startRendererFixture(root: string, directory: string) {
@@ -106,6 +106,7 @@ export async function startRendererFixture(root: string, directory: string) {
               ![
                 "status",
                 "snapshot",
+                "history",
                 "report",
                 "unlockPrivacy",
                 "lockPrivacy",
@@ -113,6 +114,7 @@ export async function startRendererFixture(root: string, directory: string) {
                 "logout",
                 "reverse",
                 "payment",
+                "loan",
                 "purchase",
                 "saveMaster",
                 "invoice",
@@ -126,8 +128,8 @@ export async function startRendererFixture(root: string, directory: string) {
               data:
                 action === "report"
                   ? await report(service, payload)
-                  : action === "invoice" && payload.kind === "purchase"
-                    ? await purchaseBillHtml(service, payload.id, payload.format)
+                  : action === "invoice"
+                    ? await (payload.kind === "purchase" ? purchaseBillHtml : invoiceHtml)(service, payload.id, payload.format)
                     : await service.execute(action, payload),
             });
           } catch (e: any) {

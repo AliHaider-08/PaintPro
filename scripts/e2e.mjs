@@ -263,10 +263,10 @@ try {
     .filter({ hasText: "QA Interior Paint" })
     .waitFor();
   await page
-    .getByPlaceholder("Search product, brand, colour or shade code…")
+    .getByLabel("Search product, brand, colour or shade code")
     .fill("interior paint");
   await page
-    .getByPlaceholder("Search product, brand, colour or shade code…")
+    .getByLabel("Search product, brand, colour or shade code")
     .press("Enter");
   await page
     .locator(".cart")
@@ -295,10 +295,16 @@ try {
   await page.locator(".product-card").filter({hasText:"QA Interior Paint"}).first().click();
   await page.keyboard.press("F9");
   const preview = page.getByRole("dialog",{name:"Estimate preview"});
+  assert.equal(await preview.getByLabel("Estimate paper size").inputValue(), preQuote.settings.paperSize);
   await preview.frameLocator("iframe").getByText(/Customer · Walk-in estimate/).waitFor();
+  await preview.frameLocator("iframe").locator(".watermark").waitFor();
+  await preview.getByLabel("Estimate paper size").selectOption("A5");
+  await preview.frameLocator("iframe").getByText(/ESTIMATE · EST-/).waitFor();
   await page.keyboard.press("F9");
   assert.equal(await page.getByRole("button",{name:"Complete sale"}).count(),0);
   await preview.getByRole("button",{name:"Done"}).click();
+  assert.equal(await page.locator(".cart-line").count(),0);
+  assert.equal(await page.getByLabel("Name on estimate").inputValue(),"");
   await page.getByRole("button",{name:"Sale",exact:true}).click();
   assert.equal(await page.locator(".cart-line").count(),1);
   assert.equal(await page.getByLabel("Discount",{exact:true}).inputValue(),"10");
@@ -662,10 +668,10 @@ try {
     fullPage: true,
   });
   await page
-    .getByPlaceholder("Search product, brand, colour or shade code…")
+    .getByLabel("Search product, brand, colour or shade code")
     .fill("CR-001");
   await page
-    .getByPlaceholder("Search product, brand, colour or shade code…")
+    .getByLabel("Search product, brand, colour or shade code")
     .press("Enter");
   await page.getByRole("button", { name: "Process Sale" }).click();
   await page.getByRole("button", { name: "Udhaar / Partial" }).click();
@@ -990,7 +996,7 @@ try {
     assert.ok(await packField(size+" unit").isDisabled());
   }
   for (const label of [
-    "Interior Wall Putty", "Exterior Wall Putty", "Sealer", "Wall Sealer",
+    "Distemper", "Interior Wall Putty", "Exterior Wall Putty", "Sealer", "Wall Sealer",
     "Undercoat Primer", "Red Ox", "Paint Remover", "Varnish", "Aluminium Paint",
     "Chonnatube", "Lacquer", "Polyurethane Varnish", "SUNRISE Flexi Coat Paint", "Thinners",
     "Turpentine", "Roller", "Roll Buff", "Stick Roller", "Waterproof Regmal", "Patta Regmal", "Chuna", "Neel", "Gilo",
@@ -1276,15 +1282,15 @@ try {
   assert.equal(await editor.getByLabel("Capacity in base units").count(),0);
   await page.screenshot({ path: path.join(directory, "pack-sizes.png") });
   await click("Save changes");
-  await editor.getByLabel("Balti (L)",{exact:true}).fill("20");
-  await click("Continue");
+  // A Balti is one container with no implicit litre conversion.
   await editor.waitFor({ state: "hidden" });
   assert(
     (await bridge("snapshot")).variants.some(
       (v) =>
         v.product.name === "Size test WetherSheet" &&
         v.packageSize === "Balti" &&
-        v.capacity === 20000,
+        v.unit.symbol === "balti" &&
+        v.capacity === 1000,
     ),
   );
   await goto("Settings");

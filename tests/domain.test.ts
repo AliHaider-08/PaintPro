@@ -1,4 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { dashboardTotals } from "../src/dashboard-totals";
+
+it("groups refunds by their local day and excludes purchases from net sales",()=>{
+  const today = new Date(2026,6,1,0,5);
+  const previous = new Date(2026,5,30,23,55);
+  const result = dashboardTotals(
+    [{createdAt:previous,total:500},{createdAt:today,total:600}],
+    [{createdAt:today,total:200,type:"SALE"},{createdAt:today,total:300,type:"PURCHASE"}],
+    "2026-07-01",
+  );
+  expect(result).toMatchObject({monthNet:400, monthCount:1, todayCount:1});
+  expect(result.daily.get("2026-06-30")).toBe(500);
+  expect(result.daily.get("2026-07-01")).toBe(400);
+});
 import { unzipSync, strFromU8 } from "fflate";
 import {
   invoiceLineValues,

@@ -7,6 +7,21 @@ export const escape = (v: unknown) =>
         c
       ]!,
   );
+// Estimates share only the printed line layout with sales. No invoice ID or payment is needed.
+export function billLines<T extends {quantity:number; price:number; total:number}>(
+  items: readonly T[], width: string, money: (amount:number) => string, label: (item:T) => string,
+) {
+  if (width === "58" || width === "80") {
+    return items.map(i =>
+      `<section class="receipt-line"><strong>${label(i)}</strong><div><span>${i.quantity / 1000} × ${(i.price / 100).toFixed(2)}</span><b>${(i.total / 100).toFixed(2)}</b></div></section>`
+    ).join("");
+  }
+  const rows = items.map(i =>
+    `<tr><td>${label(i)}</td><td class="numeric">${i.quantity / 1000}</td><td class="numeric">${money(i.price)}</td><td class="numeric">${money(i.total)}</td></tr>`
+  ).join("");
+  return `<table><thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 export function createDocumentTemplates(printFonts: string, storeMark: string, sunriseMark: string) {
 function invoiceStyle(logo: string, sheet: boolean) {
   return `
@@ -65,7 +80,6 @@ function documentHtml(
   body: string,
   width = "A4",
   invoice = false,
-  estimate = false,
 ) {
   const sheet = width === "A4" || width === "A5";
   // Encode the document label as CSS escapes inside the page margin box.
@@ -105,29 +119,6 @@ function documentHtml(
   main.compact .totals p{padding-block:2px}
   main.compact .footer{margin-top:7px;padding-top:5px}
   ${invoice ? invoiceStyle(settings.logo || storeMark, sheet) : ""}
-  ${estimate ? `
-    *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
-    h2{color:#8b1030;letter-spacing:.035em}
-    .estimate-meta{display:flex;justify-content:space-between;align-items:baseline;gap:6px;flex-wrap:wrap;break-inside:avoid}
-    .estimate-meta span{color:#405370}
-    .totals p{padding:5px 0;margin:0}
-    .footer{text-align:center}
-    ${sheet ? `
-      header{display:flex;align-items:center;gap:18px}
-      .logo{width:22%;height:21mm;object-fit:contain}
-      h2{font-size:18px;margin:18px 0 7px}
-      th{background:#102847;color:white;letter-spacing:.03em}
-      th,td{padding:10px 6px}
-      th:nth-child(n+3),td.numeric{text-align:right}
-      td.numeric,.totals b{font-family:Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
-      td:nth-child(2){width:40%}
-      tbody tr:nth-child(even){background:#f3f5fa}
-      .totals{max-width:320px}
-      .totals p{padding:7px 10px}
-      .totals p:last-child{font-size:15px;background:#fbeaf0}
-      ${width==="A5" ? "body{font-size:12px}th,td{padding:7px 3px}h1{font-size:18px}.totals{max-width:260px}" : ""}
-    ` : "h2{text-align:center;color:black}.estimate-meta{margin-bottom:6px}.logo{display:block;float:none;margin:auto;max-height:16mm}.totals p:last-child{color:black!important}"}
-  ` : ""}
   ${invoice && width === "A5" ? `
   .brand,main.compact .brand{height:26mm}
   h1{font-size:16px}
@@ -151,25 +142,26 @@ function estimateHtml(
   quote: Awaited<ReturnType<StoreService["estimate"]>>, settings: Row,
   reference: string, createdAt: Date, width: string,
 ) {
-  const sheet = width === "A4" || width === "A5";
-  const money = (cents:number) => escape(settings.currency) + " " + (cents/100).toFixed(2);
-  const rows = quote.items.map((item, index) => {
-    const product = escape(item.description);
-    const qty = item.quantity/1000;
-    return sheet
-      ? `<tr><td>${index+1}</td><td>${product}</td><td class="numeric">${qty}</td><td class="numeric">${money(item.price)}</td><td class="numeric">${money(item.total)}</td></tr>`
-      : `<section class="receipt-line"><strong>${product}</strong><div><span>${qty} × ${(item.price/100).toFixed(2)}</span><b>${(item.total/100).toFixed(2)}</b></div></section>`;
-  }).join("");
+  const money = (cents: number) => escape(settings.currency) + " " + (cents / 100).toFixed(2);
   const title = "ESTIMATE · " + reference;
-  return documentHtml(title, {...settings,logo:settings.logo || storeMark,receiptFooter:"For pricing only. No payment received or stock reserved."}, `
-    <div class="estimate-meta"><strong>Customer · ${escape(quote.customer)}</strong>
-    <span>${escape(createdAt.toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short"}))}</span></div>
-    ${sheet ? `<table><thead><tr><th>#</th><th>Product / pack</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>` : rows}
+  return documentHtml(
+    title,
+    {...settings, receiptFooter: "For pricing only. No payment received or stock reserved."},
+    `<section class="summary">
+      <div><h2>${escape(title)}</h2>
+        <p>${escape(createdAt.toLocaleString("en-GB", {dateStyle:"medium", timeStyle:"short"}))}</p>
+      </div>
+      <div><strong>Customer · ${escape(quote.customer)}</strong></div>
+    </section>
+    ${billLines(quote.items, width, money, item => escape(item.description))}
     <div class="totals">
       <p><span>Subtotal</span><b>${money(quote.subtotal)}</b></p>
-      ${quote.discount ? `<p><span>Discount</span><b>−${money(quote.discount)}</b></p>` : ""}
-      <p style="border-top:2px solid #981432;padding-top:8px;font-weight:bold;color:#800a30"><span>Estimated total</span><b>${money(quote.total)}</b></p>
-    </div>`, width, false, true);
+      <p><span>Discount</span><b>${money(quote.discount)}</b></p>
+      <p><span>Estimated total</span><b>${money(quote.total)}</b></p>
+    </div>`,
+    width,
+    true,
+  );
 }
 
 return {documentHtml,estimateHtml};

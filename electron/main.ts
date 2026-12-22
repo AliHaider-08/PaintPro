@@ -53,7 +53,7 @@ async function completeBackup(store: StoreService, snapshot: Snapshot) {
     recoveryWarning = driveConfigError;
     recoveryMessage = driveConfigError ? "Local backup verified. Select the Drive folder again." : driveFolder
       ? "Local and Drive folder copies verified. Check Google Drive for upload status."
-      : "Local database and project ZIP verified.";
+      : "Local database and recovery ZIP verified.";
   } catch (error) {
     log(error);
     retryAt = Date.now() + 5 * 60000;
@@ -307,7 +307,7 @@ async function dispatch(
     });
   }
   if (action === "snapshot" && service.can("backup")) {
-    return { ...(await service.snapshot()), recovery: { driveFolder, recoveryMessage, recoveryWarning,
+    return { ...(await service.snapshot((payload as {view?:string})?.view === "workspace")), recovery: { driveFolder, recoveryMessage, recoveryWarning,
       local: (await service.settings()).backupDirectory || defaultBackups } };
   }
   if (action === "backupDirectory") {
@@ -337,7 +337,7 @@ async function dispatch(
       const answer = await dialog.showMessageBox(window, {
         type: "warning", buttons: ["Cancel", "Enable backups"], cancelId: 0, defaultId: 0,
         message: "Is this a private Google Drive synced folder?",
-        detail: value + "\nPaintPro will copy the full store database and project source here. Anyone with folder access can read these files. Confirm sync in Google Drive for desktop.",
+        detail: value + "\nPaintPro will copy the full store database and recovery ZIP here. Anyone with folder access can read these files. Confirm sync in Google Drive for desktop.",
       });
       if (answer.response !== 1) return { cancelled: true };
       fs.writeFileSync(driveConfig, JSON.stringify(value));

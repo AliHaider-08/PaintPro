@@ -1,0 +1,16 @@
+CREATE INDEX IF NOT EXISTS sales_customerId_idx ON sales(customerId);
+CREATE INDEX IF NOT EXISTS sale_items_saleId_idx ON sale_items(saleId);
+CREATE INDEX IF NOT EXISTS sale_payments_saleId_idx ON sale_payments(saleId);
+CREATE INDEX IF NOT EXISTS sale_payments_customerId_idx ON sale_payments(customerId);
+CREATE INDEX IF NOT EXISTS purchases_supplierId_idx ON purchases(supplierId);
+CREATE INDEX IF NOT EXISTS purchase_items_purchaseId_idx ON purchase_items(purchaseId);
+CREATE INDEX IF NOT EXISTS purchase_payments_purchaseId_idx ON purchase_payments(purchaseId);
+CREATE INDEX IF NOT EXISTS purchase_payments_supplierId_idx ON purchase_payments(supplierId);
+CREATE INDEX IF NOT EXISTS returns_saleId_idx ON returns(saleId);
+CREATE INDEX IF NOT EXISTS returns_purchaseId_idx ON returns(purchaseId);
+CREATE INDEX IF NOT EXISTS returns_createdAt_idx ON returns(createdAt);
+CREATE INDEX IF NOT EXISTS return_items_saleItemId_idx ON return_items(saleItemId);
+CREATE INDEX IF NOT EXISTS return_items_purchaseItemId_idx ON return_items(purchaseItemId);
+CREATE INDEX IF NOT EXISTS return_items_returnId_idx ON return_items(returnId);
+CREATE INDEX IF NOT EXISTS stock_movements_createdAt_idx ON stock_movements(createdAt);
+CREATE INDEX IF NOT EXISTS stock_movements_reference_idx ON stock_movements(reference);

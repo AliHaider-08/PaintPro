@@ -1,4 +1,6 @@
 import {normal,productName,sameShade} from "../electron/shades";
+import {dashboardTotals} from "./dashboard-totals";
+import {ProductGrid} from "./product-grid";
 import {privacyPeriods,privacyRange,type PrivacyPeriod} from "./privacy-range";
 import { loanLabel } from "../electron/loan-label";
 import { fitPrintLayout } from "../electron/print-layout";
@@ -11,10 +13,13 @@ import React, {
   createContext,
   useContext,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   House,
+  Handshake,
+  Scale,
+  Upload,
   LayoutGrid,
   ChevronDown,
   CreditCard,
@@ -75,6 +80,7 @@ import {
   ChartNoAxesColumn,
 } from "lucide-react";
 import "./styles.css";
+import "./pos.css";
 import storeLogo from "../assets/adnan-paint-store.png";
 
 type Row = Record<string, any>;
@@ -93,6 +99,40 @@ const call = (action: string, payload: any = {}) => {
 };
 const Context = createContext<any>(null);
 const useApp = () => useContext(Context);
+// Mount heavy history only while a screen needs it. Refresh on each new
+// workspace revision, keeping any open forms mounted while the read runs.
+function HistoryScope({kind,id,children,onClose}: {
+  kind:string; id?:number; children:React.ReactNode; onClose?:()=>void;
+}) {
+  const ctx = useApp();
+  const [history,setHistory] = useState<Row | null>(null);
+  const [error,setError] = useState("");
+  const [attempt,retry] = useState(0);
+  const enabled = !!ctx.data.activity;
+  const scopedData = React.useMemo(()=>({...ctx.data,...history}),[ctx.data,history]);
+  React.useLayoutEffect(()=>{
+    if (!enabled || !onClose || history || error) return;
+    const cancel = (e:KeyboardEvent)=>{ if(e.key==="Escape") onClose() };
+    document.addEventListener("keydown",cancel);
+    return ()=>document.removeEventListener("keydown",cancel);
+  },[enabled,onClose,history,error]);
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    call("history",{kind,id}).then(result => {
+      if (current) setHistory(result);
+    }).catch(e => { if (current) setError(e.message); });
+    return () => { current = false; };
+  },[ctx.data,enabled,kind,id,attempt]);
+  if (!enabled) return <>{children}</>;
+  if (error) return <Modal title="Unable to load history" onClose={onClose ?? (()=>ctx.setPage("Dashboard"))}>
+    <p>{error}</p><Button onClick={()=>{setError("");retry(n=>n+1)}}>Retry</Button>
+  </Modal>;
+  if (!history) return onClose
+    ? <div className="overlay"><div className="card pad" role="status">Loading history… <Button onClick={onClose}>Cancel</Button></div></div>
+    : <p className="pad muted" role="status">Loading history…</p>;
+  return <Context.Provider value={{...ctx,data:scopedData}}>{children}</Context.Provider>;
+}
 const money = (n = 0, c = "PKR") =>
   new Intl.NumberFormat("en-PK", {
     style: "currency",
@@ -154,7 +194,7 @@ function Empty({
     </div>
   );
 }
-function Modal({ title, description, children, onClose, wide = false, className = "", icon: Icon }: any) {
+function Modal({ title, description, children, footer, onClose, wide = false, className = "", icon: Icon }: any) {
   const root = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -223,6 +263,7 @@ function Modal({ title, description, children, onClose, wide = false, className 
           </button>
         </header>
         <div className="modal-body">{children}</div>
+        {footer}
       </section>
     </div>
   );
@@ -243,11 +284,13 @@ function Field({ label, children, hint }: any) {
     </label>
   );
 }
-function Table({ rows, perPage = 12, columns, empty, actions, onRow, canOpenRow, rowDetail, actionsLabel = "Actions" }: any) {
+function Table({ rows, perPage = 12, columns, empty, actions, onRow, canOpenRow, rowDetail, actionsLabel = "Actions", remote }: any) {
   const [page, setPage] = useState(0);
   useEffect(() => setPage(0), [rows.length]);
-  const last = Math.max(0, Math.ceil(rows.length / perPage) - 1),
-    current = Math.min(page, last);
+  const count = remote?.count ?? rows.length;
+  const last = Math.max(0, Math.ceil(count / perPage) - 1),
+    current = Math.min(remote?.page ?? page, last);
+  const changePage = remote?.changePage ?? setPage;
   return (
     <div className="table-wrap">
       {rows.length ? (
@@ -262,8 +305,7 @@ function Table({ rows, perPage = 12, columns, empty, actions, onRow, canOpenRow,
               </tr>
             </thead>
             <tbody>
-              {rows
-                .slice(current * perPage, (current + 1) * perPage)
+              {(remote ? rows : rows.slice(current * perPage, (current + 1) * perPage))
                 .map((r: any, i: number) => (
                   <React.Fragment key={r.id ?? i}>
                   <tr
@@ -292,7 +334,7 @@ function Table({ rows, perPage = 12, columns, empty, actions, onRow, canOpenRow,
           <div className="table-footer">
             <span>
               Showing {current * perPage + 1}–
-              {Math.min((current + 1) * perPage, rows.length)} of {rows.length}{" "}
+              {Math.min((current + 1) * perPage, count)} of {count}{" "}
               records
             </span>
             <div>
@@ -300,7 +342,7 @@ function Table({ rows, perPage = 12, columns, empty, actions, onRow, canOpenRow,
                 className="icon-btn"
                 disabled={current === 0}
                 aria-label="Previous page"
-                onClick={() => setPage(current - 1)}
+                onClick={() => changePage(current - 1)}
               >
                 <ChevronLeft size={16} />
               </button>
@@ -311,7 +353,7 @@ function Table({ rows, perPage = 12, columns, empty, actions, onRow, canOpenRow,
                 className="icon-btn"
                 disabled={current === last}
                 aria-label="Next page"
-                onClick={() => setPage(current + 1)}
+                onClick={() => changePage(current + 1)}
               >
                 <ChevronRight size={16} />
               </button>
@@ -671,7 +713,7 @@ function App() {
     const token = ++request.current;
     const st = await call("status");
     if (token !== request.current) return;
-    const next = st.user ? await call("snapshot") : null;
+    const next = st.user ? await call("snapshot",{view:"workspace"}) : null;
     if (token !== request.current) return;
     setStatus(st);
     setOnline(true);
@@ -715,7 +757,7 @@ function App() {
     try {
       const result = await call(action, payload);
       if (!result?.cancelled) {
-        await load();
+        if (!["print","estimate","export","testPrint","openCashier"].includes(action)) await load();
         if (result?.recoveryMessage || message) setToast(result?.recoveryMessage || message);
       }
       return result;
@@ -798,7 +840,7 @@ function App() {
   };
   return (
     <Context.Provider value={ctx}>
-      <div className="app-shell">
+      <div className={page === "Inventory" ? "app-shell inventory-shell" : "app-shell"}>
         <aside className="sidebar">
           <div
             className="store-mark"
@@ -850,16 +892,19 @@ function App() {
         >
           <header className="topbar">
             <StoreTime />
-            <div className="topbar-store">
-              <Store size={22} />
-              <span>{data!.settings.shopName}</span>
-            </div>
+            {page !== "Point of Sale" && (
+              <div className="topbar-store">
+                <Store size={22} />
+                <span>{data!.settings.shopName}</span>
+              </div>
+            )}
           </header>
           <main>
             {page === "Point of Sale" ? (
               <div className="pos-banner">
+                <ShoppingCart aria-hidden="true" />
                 <h1>Point of Sale</h1>
-                <p>Fast. Simple. Efficient.</p>
+                <p>Sell Smart • Grow More</p>
               </div>
             ) : (
               !dashboard &&
@@ -947,9 +992,9 @@ function Page() {
     case "Point of Sale":
       return <POS />;
     case "Sales History":
-      return <Transactions kind="sale" />;
+      return <HistoryScope kind="salesPage"><Transactions kind="sale" /></HistoryScope>;
     case "Purchases":
-      return <Transactions kind="purchase" />;
+      return <HistoryScope kind="purchase"><Transactions kind="purchase" /></HistoryScope>;
     case "Products":
       return <Catalog />;
     case "Udhaar & Loans":
@@ -959,7 +1004,7 @@ function Page() {
     case "Inventory":
       return <Inventory />;
     case "Stock Adjustments":
-      return <Inventory adjustments />;
+      return <HistoryScope kind="adjustments"><Inventory adjustments /></HistoryScope>;
     case "Customers":
       return <Master entity="customer" />;
     case "Suppliers":
@@ -1112,14 +1157,14 @@ function Dashboard() {
   const { data: d, fmt, setPage, can } = useApp();
   const [period, setPeriod] = useState(7);
   const today = TODAY();
-  const sales = d.sales.filter((s: Row) => date(s.createdAt) === today),
-    purchases = d.purchases.filter(
+  const activity = d.activity ?? d;
+  const {daily,monthCount,monthNet,todayCount} = React.useMemo(
+    () => dashboardTotals(activity.sales, activity.returns, today), [activity,today],
+  );
+  const purchases = activity.purchases.filter(
       (s: Row) => date(s.receivedAt) === today && s.status === "RECEIVED",
-    ),
-    returns = d.returns.filter(
-      (r: Row) => r.type === "SALE" && date(r.createdAt) === today,
     );
-  const revenue = sum(sales, "total") - sum(returns, "total");
+  const revenue = daily.get(today) ?? 0;
   const low = d.variants.filter(
     (v: Row) => v.active && (v.stock?.quantity || 0) <= v.minimum,
   );
@@ -1130,28 +1175,18 @@ function Dashboard() {
     return {
       date: key,
       label: dt.toLocaleDateString("en", { day: "numeric", month: "short" }),
-      total:
-        sum(
-          d.sales.filter((s: Row) => date(s.createdAt) === key),
-          "total",
-        ) -
-        sum(
-          d.returns.filter(
-            (r: Row) => r.type === "SALE" && date(r.createdAt) === key,
-          ),
-          "total",
-        ),
+      total: daily.get(key) ?? 0,
     };
   });
   const yesterday = trend[period - 2];
   const previousPurchases = sum(
-    d.purchases.filter(
+    activity.purchases.filter(
       (p: Row) =>
         p.status === "RECEIVED" && date(p.receivedAt) === yesterday.date,
     ),
     "total",
   );
-  const stockDelta = sum(
+  const stockDelta = activity.stockDelta ?? sum(
     d.movements.filter((m: Row) => date(m.createdAt) === today),
     "quantity",
   );
@@ -1171,8 +1206,6 @@ function Dashboard() {
     notation: "compact",
     maximumFractionDigits: 2,
   });
-  const month = TODAY().slice(0, 7),
-    monthly = d.sales.filter((s: Row) => date(s.createdAt).startsWith(month));
   return (
     <>
       <div className="dashboard-stage">
@@ -1407,7 +1440,7 @@ function Dashboard() {
           />
           <Stat
             label="Today’s invoices"
-            value={sales.length}
+            value={todayCount}
             caption={
               can("purchase")
                 ? purchases.length + " received purchases"
@@ -1461,20 +1494,10 @@ function Dashboard() {
                 <Receipt size={19} />
               </span>
               <span>
-                This month<small>{monthly.length} sales invoices</small>
+                This month<small>{monthCount} sales invoices</small>
               </span>
               <strong>
-                {fmt(
-                  sum(monthly, "total") -
-                    sum(
-                      d.returns.filter(
-                        (r: Row) =>
-                          r.type === "SALE" &&
-                          date(r.createdAt).startsWith(month),
-                      ),
-                      "total",
-                    ),
-                )}
+                {fmt(monthNet)}
               </strong>
             </div>
           </div>
@@ -1714,7 +1737,7 @@ function hidesShadeFields(categories: Row[], id: string | number) {
     "undercoat primer", "red ox", "red ox primer", "red oxide primer",
     "paint remover", "varnish", "aluminium paint", "aluminium", "chonnatube",
     "lacquer", "polyurethane varnish", "polythene", "sunrise flexi coat paint",
-    "thinners",
+    "thinners", "distemper",
   ].includes(name);
 }
 // Only new unmeasured labels need clarification. Never guess a stock conversion.
@@ -2513,12 +2536,13 @@ function Master({ entity }: any) {
           onClose={() => setEdit(null)}
         />
       )}
-      {statement && (
-        <Statement
+      {statement && createPortal(
+        <Statement accountView
           kind={entity}
           party={statement}
           onClose={() => setStatement(null)}
-        />
+        />,
+        document.body,
       )}
     </>
   );
@@ -2529,18 +2553,20 @@ function InvoiceDetails({ detail, isSale, statement = false }: { detail: Row; is
   const refunds = sum(detail.returns, "refund");
   const paid = sum(detail.payments, "amount");
   const due = detail.outstanding;
+  const pendingOrder = !isSale && detail.status === "ORDERED";
   const status = due < 0 ? "Credit" : due === 0 ? "Settled" : paid > refunds ? "Partially paid" : "Unpaid";
   return (
     <>
       {statement ? (
         <>
           <div className="invoice-overview">
-            <div>Invoice total<strong>{fmt(detail.total)}</strong></div>
+            <div>{pendingOrder ? "Order total" : isSale ? "Invoice total" : "Purchase total"}<strong>{fmt(detail.total)}</strong></div>
             <div>{refunds ? "Paid after refunds" : "Paid"}<strong>{fmt(paid - refunds)}</strong></div>
+            {pendingOrder ? <div className="invoice-due">Delivery<strong>Pending</strong></div> :
             <div className={due > 0 ? "invoice-due" : "invoice-settled"}>
               {due < 0 ? "Credit" : "Balance due"} <span>{status}</span>
               <strong>{fmt(Math.abs(due))}</strong>
-            </div>
+            </div>}
           </div>
           {!!(detail.discount || detail.charges || returned || refunds) && (
             <div className="invoice-breakdown">
@@ -2548,6 +2574,7 @@ function InvoiceDetails({ detail, isSale, statement = false }: { detail: Row; is
               {!!detail.discount && <span>Discount <b>−{fmt(detail.discount)}</b></span>}
               {!!detail.charges && <span>Charges <b>+{fmt(detail.charges)}</b></span>}
               {!!returned && <span>Returns <b>−{fmt(returned)}</b></span>}
+              {!!returned && <span>Net total <b>{fmt(detail.total - returned)}</b></span>}
               {!!refunds && <span>Refunded <b>{fmt(refunds)}</b></span>}
             </div>
           )}
@@ -2654,8 +2681,31 @@ function InvoiceDetails({ detail, isSale, statement = false }: { detail: Row; is
     </>
   );
 }
-function Statement({ kind, party, onClose }: any) {
+function usePrintAllRows(enabled: boolean) {
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    // Expand the existing ledger before Chromium captures its print layout.
+    const expand = () => flushSync(() => setPrinting(true));
+    const restore = () => setPrinting(false);
+    window.addEventListener("beforeprint", expand);
+    window.addEventListener("afterprint", restore);
+    return () => {
+      window.removeEventListener("beforeprint", expand);
+      window.removeEventListener("afterprint", restore);
+    };
+  }, [enabled]);
+  return printing;
+}
+function Statement(props: any) {
+  return <HistoryScope kind={props.kind} id={props.party.id} onClose={props.onClose}>
+    <StatementContent {...props}/>
+  </HistoryScope>;
+}
+function StatementContent({ kind, party: selected, onClose, accountView = false }: any) {
   const { data: d, fmt } = useApp();
+  const party = d.party ?? selected;
+  const printing = usePrintAllRows(accountView);
   const [invoiceId, setInvoiceId] = useState<number | null>(null);
   const isCustomer = kind === "customer",
     invoices = (isCustomer ? d.sales : d.purchases).filter(
@@ -2722,23 +2772,24 @@ function Statement({ kind, party, onClose }: any) {
   }));
   return (
     <>
-    <Modal wide title={`${party.name} · statement`} onClose={onClose}>
-      <div className="summary-strip">
-        <span>
-          {isCustomer ? "To collect" : "To pay"}<strong>{fmt(balance)}</strong>
-        </span>
-        <span>
-          Cash loan<strong>{fmt(party.loanBalance)}</strong>
-        </span>
-        <span>
-          Phone<strong>{party.phone || "—"}</strong>
-        </span>
-        <span>
-          Address<strong>{party.address || "—"}</strong>
-        </span>
+    <Modal wide title={`${party.name} · statement`} onClose={onClose}
+      className={accountView ? "account-statement" : ""}
+      icon={accountView ? FileText : undefined}
+      description={accountView && `${isCustomer ? "Customer" : "Supplier"} Account Statement`}
+      footer={accountView && <footer>
+        <Button kind="primary" onClick={() => window.print()}><Printer /> Print Statement</Button>
+        <Button onClick={onClose}><CheckCircle2 /> Close</Button>
+      </footer>}>
+      {accountView && <div className="statement-print-shop">{d.settings.shopName}</div>}
+      <div className={accountView ? "statement-summary" : "summary-strip"}>
+        <span>{accountView && <Wallet />}{isCustomer ? "To collect" : "To pay"}<strong>{fmt(balance)}</strong></span>
+        <span>{accountView && <RefreshCw />}Cash loan<strong>{fmt(party.loanBalance)}</strong></span>
+        <span>{accountView && <Phone />}Phone<strong>{party.phone || "—"}</strong></span>
+        <span>{accountView && <MapPin />}Address<strong>{party.address || "—"}</strong></span>
       </div>
       <Table
         rows={events}
+        perPage={printing ? events.length : 12}
         canOpenRow={(r: Row) => r.invoiceId != null}
         onRow={(r: Row) => setInvoiceId(r.invoiceId)}
         rowDetail={({ sale }: Row) => sale && (
@@ -2771,12 +2822,12 @@ function Statement({ kind, party, onClose }: any) {
         columns={[
           {
             key: "createdAt",
-            label: "DATE",
+            label: accountView ? <span><CalendarDays /> Date</span> : "DATE",
             render: (r: Row) => (r.createdAt ? date(r.createdAt) : "Opening"),
           },
           {
             key: "reference",
-            label: "REFERENCE",
+            label: accountView ? <span><ClipboardList /> Reference</span> : "REFERENCE",
             render: (r: Row) => r.invoiceId == null ? r.reference : (
               <button type="button" className="statement-invoice" aria-haspopup="dialog">
                 <Receipt size={15} aria-hidden="true" /> {r.reference} <ChevronRight size={14} aria-hidden="true" />
@@ -2785,24 +2836,24 @@ function Statement({ kind, party, onClose }: any) {
           },
           {
             key: "debit",
-            label: "CHARGES / REFUNDS",
+            label: accountView ? <span><Coins /> Charges / Refunds</span> : "CHARGES / REFUNDS",
             render: (r: Row) => fmt(r.debit),
           },
           {
             key: "credit",
-            label: "PAYMENTS / RETURNS",
+            label: accountView ? <span><CreditCard /> Payments / Returns</span> : "PAYMENTS / RETURNS",
             render: (r: Row) => fmt(r.credit),
           },
           {
             key: "balance",
-            label: "BALANCE",
-            render: (r: Row) => fmt(r.balance),
+            label: accountView ? <span><Scale /> Balance</span> : "BALANCE",
+            render: (r: Row) => accountView ? <strong>{fmt(r.balance)}</strong> : fmt(r.balance),
           },
         ]}
       />
     </Modal>
     {invoice && (
-      <Modal wide title={invoice.number}
+      <Modal wide title={invoice.number} className="invoice-window sale-details" icon={isCustomer ? Receipt : Truck}
         description={party.name + " · " + (isCustomer ? "Sales invoice" : "Purchase invoice") + " · " + date(invoice.receivedAt ?? invoice.createdAt)}
         onClose={() => setInvoiceId(null)}>
         <div className="invoice-browser">
@@ -3527,7 +3578,12 @@ function sellingPrice(data: Row, variant: Row, customerId: number) {
   );
 }
 
-function SettleBalance({ party, customer, filter, onClose }: any) {
+function SettleBalance(props: any) {
+  return <HistoryScope kind={props.customer ? "customer" : "supplier"} id={props.party.id} onClose={props.onClose}>
+    <PaymentForm {...props}/>
+  </HistoryScope>;
+}
+function PaymentForm({ party, customer, filter, onClose }: any) {
   const { data: d, fmt, busy, run } = useApp();
   const partyKey = customer ? "customerId" : "supplierId";
   const invoiceKey = customer ? "saleId" : "purchaseId";
@@ -3672,9 +3728,11 @@ function SettleBalance({ party, customer, filter, onClose }: any) {
 function LoanForm({
   customer,
   onClose,
+  onSaved,
 }: {
   customer: boolean;
   onClose: () => void;
+  onSaved: () => void;
 }) {
   const { data: d, run, busy, fmt } = useApp();
   const [partyId, setParty] = useState("");
@@ -3707,7 +3765,7 @@ function LoanForm({
                 ? "Money lent to customer"
                 : "Money borrowed from supplier",
             );
-            onClose();
+            onSaved();
           } catch {}
         }}
       >
@@ -3784,7 +3842,15 @@ function UdhaarAndLoans() {
   const kind = customer ? "customer" : "supplier";
   const detail = parties.find((p) => p.id === detailId);
   const statement = parties.find((p) => p.id === statementId);
-  const rows = parties
+  const query = search.trim().toLowerCase();
+  const matches = parties.filter((p) =>
+    [p.name, p.phone].join(" ").toLowerCase().includes(query),
+  );
+  const showingSettled = filter === "settled";
+  const shortcutCount = matches.filter((p) =>
+    showingSettled ? p.balance > 0 : p.balance === 0,
+  ).length;
+  const rows = matches
     .filter((p) => {
       if (
         (filter === "due" && p.balance <= 0) ||
@@ -3793,10 +3859,7 @@ function UdhaarAndLoans() {
         (filter === "bills" && p.balance - p.loanBalance <= 0)
       )
         return false;
-      return [p.name, p.phone]
-        .join(" ")
-        .toLowerCase()
-        .includes(search.trim().toLowerCase());
+      return true;
     })
     .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
   const total = sum(rows, "balance");
@@ -3812,7 +3875,13 @@ function UdhaarAndLoans() {
   return (
     <div className="udhaar-page">
       <header className="history-banner">
-        <h1>Udhaar &amp; Loans</h1>
+        <div className="udhaar-heading">
+          <Handshake aria-hidden="true" />
+          <div>
+            <h1>Udhaar &amp; Loans</h1>
+            <p>Manage your {kind} udhaar and loans</p>
+          </div>
+        </div>
         {can("accounts") && (
           <Button
             kind="primary"
@@ -3843,7 +3912,7 @@ function UdhaarAndLoans() {
           {
             label: customer ? "Total to collect" : "Total to pay",
             value: fmt(total),
-            icon: customer ? ArrowDownLeft : ArrowUpRight,
+            icon: customer ? Download : Upload,
           },
         ]}
       />
@@ -3861,10 +3930,17 @@ function UdhaarAndLoans() {
           )}
         </div>
         <div className="history-tools">
-          <h2>
-            <BookOpen />
-            {customer ? "Customer balances" : "Supplier balances"}
-          </h2>
+          <div className="balance-heading">
+            <h2>
+              <Scale />
+              {customer ? "Customer balances" : "Supplier balances"}
+            </h2>
+            <button type="button" className="balance-shortcut" data-target={showingSettled ? "due" : "settled"}
+              onClick={() => setFilter(showingSettled ? "due" : "settled")}>
+              {showingSettled ? <ArrowLeftRight size={16} /> : <CheckCircle2 size={16} />}
+              {showingSettled ? "Outstanding" : "Settled"} ({shortcutCount})
+            </button>
+          </div>
           <div className="history-controls">
             <SearchBox
               value={search}
@@ -3943,10 +4019,11 @@ function UdhaarAndLoans() {
           actions={(p: Row) => (
             <>
               <Button kind="text" onClick={() => setStatementId(p.id)}>
-                Statement
+                <FileText aria-hidden="true" /> Statement
               </Button>
               {can("payment") && p.balance > 0 && (
                 <Button kind="primary" onClick={() => setDetailId(p.id)}>
+                  <Coins aria-hidden="true" />
                   {customer ? "Collect" : "Pay"}
                 </Button>
               )}
@@ -3962,13 +4039,17 @@ function UdhaarAndLoans() {
               search || filter !== "due"
                 ? "Try another search or reset the filters."
                 : customer
-                  ? "Credit sales and cash lent to customers appear here."
-                  : "Unpaid purchases and cash borrowed from suppliers appear here.",
+                  ? "Credit sales and cash lent appear here. Select Settled to view cleared customer statements."
+                  : "Unpaid purchases and cash borrowed appear here. Select Settled to view cleared supplier statements.",
           }}
         />
       </section>
       {creating && (
-        <LoanForm customer={customer} onClose={() => setCreating(false)} />
+        <LoanForm customer={customer} onClose={() => setCreating(false)}
+          onSaved={() => {
+            setCreating(false);
+            if (showingSettled) reset();
+          }} />
       )}
       {detail && (
         <SettleBalance
@@ -3978,18 +4059,15 @@ function UdhaarAndLoans() {
           onClose={() => setDetailId(null)}
         />
       )}
-      {statement && (
-        <Statement
-          party={statement}
-          kind={kind}
-          onClose={() => setStatementId(null)}
-        />
+      {statement && createPortal(
+        <Statement accountView party={statement} kind={kind} onClose={() => setStatementId(null)} />,
+        document.body,
       )}
     </div>
   );
 }
 function remainingQty(item: Row) {
-  return item.quantity - sum(item.returnItems, "quantity");
+  return item.quantity - (item.returnItems ? sum(item.returnItems, "quantity") : item.returned ?? 0);
 }
 function ReturnStatus({ item }: { item: Row }) {
   const returned = sum(item.returnItems, "quantity");
@@ -4074,6 +4152,28 @@ function ReturnLookup({ onClose, onSelect }: any) {
       />
     </Modal>
   );
+}
+function ProductStock({variant, line}: {variant: Row; line?: Row}) {
+  const available = variant.stock?.quantity ?? 0;
+  const requested = Math.round(Number(line?.quantity || 0) * 1000);
+  const remaining = available - requested;
+  return <span className="stock-label" data-empty={available <= 0}>
+    {available ? "Available: " + qty(available) : "Out of stock · 0"}
+    {requested > 0 && <span className="stock-after" data-short={remaining < 0}>
+      {remaining < 0 ? "Short by " + qty(-remaining) : "After sale: " + qty(remaining)}
+    </span>}
+  </span>;
+}
+function POSArtwork({product}: {product: Row}) {
+  if (product.image) return <img src={product.image} alt="" />;
+  const category = product.category;
+  if (category && !/paint|distemper|emulsion|enamel|primer|sealer|varnish|putty|coat/i.test(category.name))
+    return <CategoryPicture category={category} />;
+  const colour = product.swatch && (product.colour || product.shadeCode)
+    ? product.swatch : ["#163e89","#a00933","#106560","#553c91"][product.id % 4];
+  return <span className="pos-tin" aria-hidden="true" style={{backgroundColor:colour}}>
+    <span>{product.brand?.name || "Paint"}</span>
+  </span>;
 }
 function POS() {
   const {
@@ -4268,6 +4368,7 @@ function POS() {
   return (
     <div className="pos-layout">
       {returnOpen && (
+        <HistoryScope kind="sale" onClose={()=>setReturnOpen(false)}>
         <ReturnLookup
           onClose={() => setReturnOpen(false)}
           onSelect={(s: Row) => {
@@ -4275,6 +4376,7 @@ function POS() {
             setReturnSale(s);
           }}
         />
+        </HistoryScope>
       )}
       {returnSale && (
         <ReturnForm
@@ -4290,7 +4392,8 @@ function POS() {
             value={search}
             onChange={setSearch}
             autoFocus
-            placeholder="Search product, brand, colour or shade code…"
+            placeholder="Search products…"
+            aria-label="Search product, brand, colour or shade code"
             onKeyDown={(e: React.KeyboardEvent) => {
               if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
               e.preventDefault();
@@ -4317,7 +4420,7 @@ function POS() {
               <LayoutGrid size={19} />
               <span>
                 {visibleCategories.find((c: Row) => c.id === +category)?.name ||
-                  "All Products"}
+                  "Category"}
               </span>
               <ChevronDown size={16} />
             </summary>
@@ -4348,30 +4451,31 @@ function POS() {
             </div>
           </details>
         </div>
+        <div className="pos-shortcuts" role="group" aria-label="Quick categories">
+          <button aria-pressed={!category} onClick={()=>setCategory("")}>
+            <LayoutGrid size={18}/>All Products
+          </button>
+          {visibleCategories.slice(0,4).map((c:Row)=>(
+            <button key={c.id} title={c.name} aria-label={"Filter by "+c.name}
+              aria-pressed={+category===c.id} onClick={()=>setCategory(String(c.id))}>
+              <CategoryPicture category={c}/><span>{c.name}</span>
+            </button>
+          ))}
+        </div>
         <div className="pos-results">
-          <div className="product-grid">
-            {rows.map((v: Row) => (
+          <ProductGrid key={JSON.stringify([category,search])} items={rows} render={(v: Row) => (
               <button
                 className="product-card"
                 key={v.id}
                 onClick={() => add(v)}
               >
-                <span className="stock-label">
-                  {qty(v.stock?.quantity || 0)} in stock
-                </span>
+                <ProductStock variant={v} line={estimating ? undefined : items.find(i => i.variantId === v.id)} />
                 <div className="product-visual">
-                  {v.product.image ? (
-                    <img src={v.product.image} />
-                  ) : (
-                    v.product.swatch && (v.product.colour||v.product.shadeCode)
-                      ? <span className="shade-sample" style={{backgroundColor:v.product.swatch}}><PaintBucket size={32}/></span>
-                      : <PaintBucket size={45} strokeWidth={1.1} />
-                  )}
+                  <POSArtwork product={v.product} />
                 </div>
-                <small>{v.product.brand?.name || "Unbranded"}</small>
                 <h3><ShadeDot product={v.product}/>{productName(v.product)}</h3>
                 <p>
-                  {v.packageSize} · {v.unit.symbol}
+                  {v.product.brand?.name && v.product.brand.name+" · "}{v.packageSize} · {v.unit.symbol}
                 </p>
                 <div>
                   <strong>{fmt(getPrice(v))}</strong>
@@ -4380,8 +4484,7 @@ function POS() {
                   </span>
                 </div>
               </button>
-            ))}
-          </div>
+            )}/>
           {!rows.length && (
             <div className="pos-empty">
               <div className="pos-illustration" aria-hidden="true" />
@@ -4417,11 +4520,11 @@ function POS() {
         <div className="cart-head">
           <span>
             {estimating ? <FileText size={21}/> : <ShoppingCart size={21} />}
-            <h3>{estimating ? "Estimate" : "Current Sale"}</h3>
+            <h3>{estimating ? "Estimate" : "Current Cart"}</h3>
             {items.length > 0 && <Badge>{items.length}</Badge>}
           </span>
           <button className="link" disabled={!items.length && !(estimating && (walkInName || customerId))} onClick={clearCart}>
-            <RefreshCw size={16} /> Clear
+            <Trash2 size={16} /> Clear
           </button>
         </div>
         <div className="cart-controls">
@@ -4452,6 +4555,9 @@ function POS() {
           {estimating && !customerId && <input className="quote-name" aria-label="Name on estimate" placeholder="Walk-in name (optional)"
             maxLength={120} value={walkInName} onChange={e=>setWalkInName(e.target.value)}/>}
         </div>
+        <div className="cart-columns" aria-hidden="true">
+          <span>Product</span><span>Qty</span><span>Price</span><span>Total</span>
+        </div>
         <div className="cart-lines">
           {items.map((item, index) => {
             const v = d.variants.find((v: Row) => v.id === item.variantId);
@@ -4469,15 +4575,14 @@ function POS() {
                 </div>
               );
             return (
-              <div className="cart-line" key={v.id}>
-                <span className="product-icon">
-                  <PaintBucket size={19} />
-                </span>
-                <div>
+              <div className="cart-line pos-item" key={v.id}>
+                <div className="pos-item-name">
+                  <span className="pos-mini"><POSArtwork product={v.product}/></span>
+                  <div>
                   <b><ShadeDot product={v.product}/>{productName(v.product)}</b>
-                  <small>
-                    {v.packageSize==="1 kg" && pricedByKg(v.product.category?.name) ? fmt(getPrice(v))+" / kg" : v.packageSize === "1 ft" && v.unit?.symbol === "ft" ? fmt(getPrice(v))+" / ft" : v.packageSize+" · "+fmt(getPrice(v))}
-                  </small>
+                  <small>{v.packageSize}</small>
+                  </div>
+                </div>
                   <div className="quantity-control">
                     <button
                       aria-label="Decrease quantity"
@@ -4527,8 +4632,9 @@ function POS() {
                       <Plus size={13} />
                     </button>
                   </div>
-                </div>
-                <div>
+                <span className="pos-item-price">{fmt(getPrice(v))}
+                  {v.packageSize==="1 kg" && pricedByKg(v.product.category?.name) ? " / kg" : v.packageSize === "1 ft" && v.unit?.symbol === "ft" ? " / ft" : ""}
+                </span>
                   <strong>
                     {fmt(previewAmount(getPrice(v), +item.quantity))}
                   </strong>
@@ -4539,9 +4645,8 @@ function POS() {
                       setItems(items.filter((_, i) => i !== index))
                     }
                   >
-                    <X size={14} />
+                    <Trash2 size={16} />
                   </button>
-                </div>
               </div>
             );
           })}
@@ -4585,9 +4690,9 @@ function POS() {
               </span>
             </p>
           )}
-          {items.length > 0 && discountCents > 0 && (
-            <p>
-              <span>Total</span>
+          {(!estimating || (items.length > 0 && discountCents > 0)) && (
+            <p className="pos-total">
+              <span>{estimating ? "Estimated total" : "Total Amount"}</span>
               <b>{fmt(total)}</b>
             </p>
           )}
@@ -4732,6 +4837,7 @@ function POS() {
 function Invoice({ id, onClose, onDone, kind = "sale", estimate }: any) {
   const { data: d, run, fail, busy } = useApp();
   const quoting = kind === "estimate";
+  const bill = !quoting && (kind === "purchase" ? d.purchases : d.sales).find((row: Row) => row.id === id);
   const paper = useRef<HTMLIFrameElement>(null);
   const [localPrint, setLocalPrint] = useState(false);
   const [format, setFormat] = useState(d.settings.paperSize || "A4"),
@@ -4771,10 +4877,15 @@ function Invoice({ id, onClose, onDone, kind = "sale", estimate }: any) {
   }
   return (
     <Modal title={quoting ? "Estimate preview" : kind === "purchase" ? "Purchase preview" : "Invoice preview"}
-      className={quoting ? "estimate-preview" : ""}
-      description={quoting ? "Close to edit. Done clears this estimate without recording a sale." : undefined}
+      className={`invoice-window sale-preview${quoting ? " estimate-preview" : ""}`}
+      icon={FileText}
+      description={quoting ? "Temporary estimate. Close to edit or choose Done to clear it. No sale, payment or stock change." :
+        bill && (kind === "purchase"
+          ? `${bill.number} · ${bill.supplier?.name || "No supplier"} · ${date(bill.createdAt)}`
+          : `Invoice ${bill.number} · ${bill.customer?.name || "Walk-in customer"} · ${date(bill.createdAt)}`)}
       onClose={onClose} wide>
       <div className="page-toolbar">
+        <h3><Ruler /> Paper size</h3>
         <select
           className="compact"
           aria-label={quoting ? "Estimate paper size" : "Invoice paper size"}
@@ -4783,6 +4894,7 @@ function Invoice({ id, onClose, onDone, kind = "sale", estimate }: any) {
         >
           <PaperOptions />
         </select>
+        <h3><Printer /> Printer</h3>
         <span className="muted printer-summary">
           {localPrint ? "Windows print dialog" : <>{d.settings.printerName || "Windows print dialog"} ·{" "}
           {d.settings.printCopies || 1}{" "}
@@ -4809,8 +4921,8 @@ function Invoice({ id, onClose, onDone, kind = "sale", estimate }: any) {
             <Check size={16} /> Done
           </Button>
         )}
+        {localPrint && <p className="estimate-print-tip">For a PDF, select Microsoft Print to PDF in the print dialog, then choose a file name.</p>}
       </div>
-      {localPrint && <p className="estimate-print-tip">For a PDF, select Microsoft Print to PDF in the print dialog, then choose a file name.</p>}
       <div
         className="invoice-paper"
         style={{
@@ -4834,8 +4946,10 @@ function Invoice({ id, onClose, onDone, kind = "sale", estimate }: any) {
               const doc = frame.contentDocument;
               if (!doc?.querySelector("main")) return;
               await fitPrintLayout(doc, format);
-              if (frame.clientWidth && doc.body)
-                doc.body.style.zoom = String(Math.min(1, frame.clientWidth / doc.body.offsetWidth));
+              // Fit the preview inside the document's scrollbars without changing the print size.
+              const available = doc.documentElement.clientWidth;
+              if (available && doc.body?.offsetWidth)
+                doc.body.style.zoom = String(Math.min(1, (available - 1) / doc.body.offsetWidth));
             }}
           />
         )}
@@ -4890,9 +5004,34 @@ function SalesHistory({
   const upper = period === "custom" ? to : period === "all" ? "" : TODAY();
   const invalid = Boolean(lower && upper && lower > upper);
   const text = query.trim().toLowerCase();
-  const rows: Row[] = d.sales.filter((sale: Row) => {
+  const filtered = Boolean(query || status || period !== "all");
+  const [pageNumber, changePage] = useState(0);
+  const [result, setResult] = useState<Row | null>(null);
+  const [index, setIndex] = useState<Row | null>(null);
+  const {fail} = useApp();
+  const needsIndex = d.salesPage && (deleted || (filtered && d.salesPage.count > d.salesPage.pageSize));
+  const indexed = index?.revision === d.sales ? index?.sales : undefined;
+  const remote = !deleted && !filtered && d.salesPage;
+  useEffect(()=>{
+    if (!remote) changePage(0);
+    if (!needsIndex && (!remote || !pageNumber)) return;
+    if (needsIndex && indexed) return;
+    let active = true;
+    call("history",needsIndex ? {kind:"sale"} : {kind:"salesPage",page:pageNumber})
+      .then(response=>{
+        if (!active) return;
+        const next = {...response,revision:d.sales};
+        if (needsIndex) setIndex(next);
+        else setResult(next);
+      }).catch(error=>{if(active){changePage(0);fail(error.message)}});
+    return ()=>{active=false};
+  },[d.sales,needsIndex,indexed,remote,pageNumber,fail]);
+  const visible = remote && pageNumber && result?.revision===d.sales ? result : d;
+  const summary = remote ? visible.salesPage : null;
+  const source = needsIndex ? indexed ?? [] : visible.sales;
+  const rows: Row[] = source.filter((sale: Row) => {
     if (Boolean(sale.deletedAt) !== (admin && deleted)) return false;
-    const day = date(sale.createdAt);
+    const day = lower || upper ? date(sale.createdAt) : "";
     if ((lower && day < lower) || (upper && day > upper)) return false;
     if (status === "Returned") {
       if (!sale.returns.length) return false;
@@ -4914,9 +5053,8 @@ function SalesHistory({
         .includes(text)
     );
   });
-  const total = rows.reduce((n, sale) => n + net(sale), 0);
-  const due = sum(rows, "outstanding");
-  const filtered = Boolean(query || status || period !== "all");
+  const total = summary?.total ?? rows.reduce((n, sale) => n + net(sale), 0);
+  const due = summary?.due ?? sum(rows, "outstanding");
   const reset = () => {
     setQuery("");
     setStatus("");
@@ -4925,7 +5063,7 @@ function SalesHistory({
     setTo("");
   };
   const cards = [
-    { label: "Invoices", value: rows.length.toLocaleString(), icon: Receipt },
+    { label: "Invoices", value: (summary?.count ?? rows.length).toLocaleString(), icon: Receipt },
     { label: "Net sales", value: fmt(total), icon: ChartNoAxesColumn },
     { label: "Collected", value: fmt(total - due), icon: Wallet },
     { label: "Outstanding", value: fmt(due), icon: Clock },
@@ -4950,7 +5088,7 @@ function SalesHistory({
           </Button>
         </div>
       </header>
-      <StoreMetrics cards={cards} />
+      {needsIndex && !indexed ? <p role="status" className="pad">Loading invoice search…</p> : <StoreMetrics cards={cards} />}
       <section className="history-list card">
         <div className="history-tools">
           <h2>
@@ -5019,8 +5157,10 @@ function SalesHistory({
             </label>
           </div>
         )}
-        <Table
+        {!(needsIndex && !indexed) && <Table
           rows={rows}
+          remote={summary && {...summary,changePage}}
+          perPage={summary?.pageSize}
           key={JSON.stringify([query, status, period, from, to, deleted])}
           onRow={onView}
           columns={[
@@ -5142,7 +5282,7 @@ function SalesHistory({
                   ? "Deleted invoices can be restored here."
                   : "Completed sales will appear here.",
           }}
-        />
+        />}
       </section>
       {admin && pending && (
         <Modal
@@ -5194,9 +5334,7 @@ function Transactions({ kind }: any) {
     [invoice, setInvoice] = useState<number | null>(null),
     [ret, setRet] = useState<Row | null>(null);
   const isSale = kind === "sale";
-  const detail =
-    selected &&
-    (isSale ? d.sales : d.purchases).find((r: Row) => r.id === selected.id);
+  const selection = selected;
   // History archives leave supplier statements, stock and financial reports intact.
   const archived = new Set<string>((d.settings.archivedPurchaseNumbers || "").split("\n"));
   const purchaseHistory: Row[] = isSale ? [] : d.purchases.filter((r: Row) => !archived.has(r.number));
@@ -5436,37 +5574,37 @@ function Transactions({ kind }: any) {
         </div>
       )}
       {show && <PurchaseForm onClose={() => setShow(false)} onSaved={setSavedPurchase} />}
-      {detail && (
-        <Modal wide title={detail.number} onClose={() => setDetail(null)}>
-          <InvoiceDetails detail={detail} isSale={isSale} />
+      {selection && <HistoryScope kind={kind} id={selection.id} onClose={()=>setDetail(null)}>
+        <InvoiceRecord fallback={selection}>{(detail:Row) => (
+        <Modal wide title={`${isSale ? "Sales invoice" : detail.status === "ORDERED" ? "Purchase order" : "Purchase bill"} · ${detail.number}`} onClose={() => setDetail(null)}
+          className="invoice-window sale-details"
+          icon={isSale ? Receipt : Truck}
+          description={isSale ? `${detail.customer?.name || "Walk-in customer"} · ${date(detail.createdAt)} · ${detail.mode}` :
+            `${detail.supplier?.name || "No supplier"} · Created ${date(detail.createdAt)} · ${detail.status === "ORDERED" ? "Pending delivery" : "Received " + date(detail.receivedAt)}`}>
+          <InvoiceDetails detail={detail} isSale={isSale} statement />
           <div className="form-actions">
-            {!isSale && <Button kind="primary" onClick={()=>{setInvoice(detail.id);setDetail(null)}}>
-              <Printer size={16}/>Print / PDF
-            </Button>}
             {can("returns") &&
               detail.status !== "ORDERED" &&
               canReturn(detail) && (
                 <>
-                  <Button
+                  {isSale && <Button
                     onClick={() => {
                       setRet({ ...detail, exchange: true });
                       setDetail(null);
                     }}
-                    disabled={!isSale}
                   >
-                    Exchange
-                  </Button>
+                    <ArrowLeftRight size={16} /> Exchange
+                  </Button>}
                   <Button
                     onClick={() => {
                       setRet(detail);
                       setDetail(null);
                     }}
                   >
-                    Return items
+                    <RefreshCw size={16} /> Return items
                   </Button>
                 </>
               )}
-            {isSale && (
               <Button
                 kind="primary"
                 onClick={() => {
@@ -5475,12 +5613,12 @@ function Transactions({ kind }: any) {
                 }}
               >
                 <Printer size={16} />
-                Invoice & print
+                {isSale ? "Invoice & print" : "Print / PDF"}
               </Button>
-            )}
           </div>
         </Modal>
-      )}
+        )}</InvoiceRecord>
+      </HistoryScope>}
       {invoice && <Invoice id={invoice} kind={kind} onClose={() => setInvoice(null)} />}
       {ret && (
         <ReturnForm
@@ -5929,7 +6067,17 @@ function PurchaseForm({ onClose, onSaved }: any) {
     </>
   );
 }
-function ReturnForm({ invoice, kind, onClose, onRecorded }: any) {
+function InvoiceRecord({fallback,children}:{fallback:Row;children:(detail:Row)=>React.ReactNode}) {
+  const {data} = useApp();
+  return children(data.selectedInvoice ?? fallback);
+}
+function ReturnForm(props: any) {
+  if (props.invoice.payments) return <ReturnEditor {...props}/>;
+  return <HistoryScope kind={props.kind} id={props.invoice.id} onClose={props.onClose}>
+    <InvoiceRecord fallback={props.invoice}>{invoice=><ReturnEditor {...props} invoice={invoice}/>}</InvoiceRecord>
+  </HistoryScope>;
+}
+function ReturnEditor({ invoice, kind, onClose, onRecorded }: any) {
   const { data: d, run, busy, fmt } = useApp();
   const [items, setItems] = useState<Row[]>(
       invoice.items.map((i: Row) => ({
@@ -6176,7 +6324,7 @@ const movementTypes = [
 function InventoryList({ start, ledger }: StockActions) {
   const { data: d, fmt, can, run, busy } = useApp();
   const [removing, setRemoving] = useState<Row | null>(null);
-  const moved = new Set(d.movements.map((m:Row) => m.variantId));
+  const moved = new Set(d.movedVariants ?? d.movements.map((m:Row) => m.variantId));
   // A removed balance returns automatically when a new movement recreates it.
   const inventory = d.variants.filter((v:Row) => v.stock || !moved.has(v.id));
   async function removeStock() {
@@ -6224,32 +6372,22 @@ function InventoryList({ start, ledger }: StockActions) {
           <Button kind="danger" disabled={busy} onClick={removeStock}>Delete stock</Button>
         </div>
       </Modal>}
-      <header className="ops-title">
-        <div>
-          <h1><Package /> Inventory</h1>
-          <p>Manage your stock and monitor inventory levels</p>
-        </div>
-        <Button kind="primary" onClick={() => start("ADJUSTMENT")}>
-          <Plus size={17} />
-          Record stock change
-        </Button>
-      </header>
       <section className="inventory-summary">
-        <div className="inventory-total">
-          <Boxes />
+        <div>
+          <Boxes aria-hidden="true" />
           <span>Stock on Hand</span>
           <strong>{qty(base.reduce((n, v) => n + stock(v), 0))}</strong>
         </div>
         {can("profit") && (
           <div className="inventory-value">
-            <Banknote />
+            <Wallet />
             <span>Inventory Value</span>
             <strong>{fmt(base.reduce((n, v) => n + value(v), 0))}</strong>
           </div>
         )}
         <div className="availability">
-          <ChartNoAxesCombined />
-          <span>Stock Levels · {base.length} Packaging {base.length === 1 ? "Variant" : "Variants"}</span>
+          <Store />
+          <span>Stock Status</span>
           <div className="level-buttons">
             {levels.map(({ name, count }) => (
               <button
@@ -6257,7 +6395,7 @@ function InventoryList({ start, ledger }: StockActions) {
                 aria-pressed={level === name}
                 onClick={() => setLevel(level === name ? "" : name)}
               >
-                {name} <b>{count}</b>
+                {name}: <b>{count}</b>
               </button>
             ))}
           </div>
@@ -6265,16 +6403,17 @@ function InventoryList({ start, ledger }: StockActions) {
       </section>
       <section className="history-list card">
         <div className="history-tools">
-          <h2>
+          <h1>
             <Package />
             Stock Overview
-          </h2>
+          </h1>
+          <button className="icon-btn inventory-add" aria-label="Record stock change" title="Record stock change" onClick={() => start("ADJUSTMENT")}><Plus size={18}/></button>
           <div className="history-controls">
             <SearchBox
               aria-label="Search inventory"
               value={search}
               onChange={setSearch}
-              placeholder="Product, brand, category or shade…"
+              placeholder="Search product, category or shade…"
             />
             <select
               aria-label="Inventory category"
@@ -6341,7 +6480,7 @@ function InventoryList({ start, ledger }: StockActions) {
               label: "On hand",
               className: "mono",
               render: (v: Row) => (
-                <b className="stock-qty">
+                <b className="stock-qty" data-level={status(v)}>
                   {qty(stock(v))} {v.unit.symbol}
                 </b>
               ),
@@ -6619,6 +6758,53 @@ function AdjustmentLog({ start, ledger }: StockActions) {
     </div>
   );
 }
+function StockLedger({ ledger, onClose }: { ledger: Row; onClose: () => void }) {
+  const { data: d } = useApp();
+  const printing = usePrintAllRows(true);
+  const pack = ledger.reference ? null : d.variants.find((v: Row) => v.id === ledger.id);
+  const entries: Row[] = d.movements.filter((m: Row) =>
+    ledger.reference ? m.reference === ledger.reference : m.variantId === ledger.id,
+  );
+  const incoming = sum(entries.filter(m => m.quantity > 0), "quantity");
+  const outgoing = Math.abs(sum(entries.filter(m => m.quantity < 0), "quantity"));
+  return createPortal(
+    <Modal wide className="invoice-window stock-ledger" icon={ClipboardList}
+      title={`Stock ledger · ${ledger.reference || productName((pack || ledger).product)}`}
+      description={pack ? [pack.product.brand?.name, pack.packageSize, pack.unit.symbol].filter(Boolean).join(" · ") : "Stock adjustment"}
+      onClose={onClose}
+      footer={<footer>
+        <Button kind="primary" onClick={() => window.print()}><Printer size={17}/> Print ledger</Button>
+        <Button onClick={onClose}><CheckCircle2 size={17}/> Close</Button>
+      </footer>}>
+      <div className="statement-print-shop">{d.settings.shopName}</div>
+      {pack && <div className="ledger-summary">
+        <div><Boxes/>On hand<strong>{qty(pack.stock?.quantity)} {pack.unit.symbol}</strong></div>
+        <div><ArrowDownLeft/>Stock in<strong>{qty(incoming)}</strong></div>
+        <div><ArrowUpRight/>Stock out<strong>{qty(outgoing)}</strong></div>
+      </div>}
+      <h3>Stock movements <span>{entries.length}</span></h3>
+      <Table rows={entries} perPage={printing ? Math.max(1, entries.length) : 12}
+        empty={{ icon: ClipboardList, title: "No stock movements yet", text: "Movements will appear here when stock changes." }}
+        columns={[
+          { key: "createdAt", label: "Date & time", render: (m: Row) => (
+            <div className="cell-title">{date(m.createdAt)}<small>{time(m.createdAt)}</small></div>
+          )},
+          { key: "type", label: "Movement", render: (m: Row) => titleCase(m.type) },
+          { key: "product", label: "Product", render: (m: Row) => (
+            <div className="cell-title">{productName(m.variant.product)}<small>{m.variant.packageSize}</small></div>
+          )},
+          { key: "reference", label: "Reference", className: "mono" },
+          { key: "quantity", label: "Change", render: (m: Row) => (
+            <b className={m.quantity < 0 ? "ledger-out" : "ledger-in"}>
+              {m.quantity > 0 ? "+" : ""}{qty(m.quantity)}
+            </b>
+          )},
+          { key: "reason", label: "Reason", render: (m: Row) => m.reason || "—" },
+        ]}
+      />
+    </Modal>, document.body,
+  );
+}
 function Inventory({ adjustments = false }: any) {
   const { data: d, run, busy } = useApp();
   const [ledger, setLedger] = useState<Row | null>(null);
@@ -6663,55 +6849,11 @@ function Inventory({ adjustments = false }: any) {
       ) : (
         <InventoryList start={start} ledger={setLedger} />
       )}
-      {ledger && (
-        <Modal
-          wide
-          title={`Stock ledger · ${ledger.name ? productName(ledger) : productName(ledger.product)}`}
-          onClose={() => setLedger(null)}
-        >
-          <Table
-            rows={d.movements.filter((m: Row) =>
-              ledger.reference
-                ? m.reference === ledger.reference
-                : m.variantId === ledger.id,
-            )}
-            columns={[
-              {
-                key: "createdAt",
-                label: "DATE",
-                render: (m: Row) => `${date(m.createdAt)} ${time(m.createdAt)}`,
-              },
-              {
-                key: "type",
-                label: "MOVEMENT",
-                render: (m: Row) => titleCase(m.type),
-              },
-              {
-                key: "product",
-                label: "Product",
-                render: (m: Row) => (
-                  <div className="cell-title">
-                    {productName(m.variant.product)}
-                    <small>{m.variant.packageSize}</small>
-                  </div>
-                ),
-              },
-              { key: "reference", label: "REFERENCE", className: "mono" },
-              {
-                key: "quantity",
-                label: "CHANGE",
-                render: (m: Row) => (
-                  <b className={m.quantity < 0 ? "negative" : "positive"}>
-                    {m.quantity > 0 ? "+" : ""}
-                    {qty(m.quantity)}
-                  </b>
-                ),
-              },
-              { key: "reason", label: "REASON" },
-            ]}
-          />
-        </Modal>
-      )}
+      {ledger && (ledger.reference
+        ? <StockLedger ledger={ledger} onClose={() => setLedger(null)} />
+        : <HistoryScope kind="ledger" id={ledger.id} onClose={()=>setLedger(null)}>
+            <StockLedger ledger={ledger} onClose={() => setLedger(null)} />
+          </HistoryScope>)}
       {show && (
         <Modal
           title={movement?.label}
@@ -7593,7 +7735,7 @@ function Preferences() {
             <Database size={26} />
             <div aria-live="polite">
               <strong>{d.recovery?.recoveryMessage || "Daily backups while PaintPro is running"}</strong>
-              <p>Keep the store database (.db) and the project source (.zip) together. The ZIP is saved once per build.</p>
+              <p>Keep the store database (.db) and recovery guide (.zip) together. The ZIP is saved once per build.</p>
             </div>
             <Button onClick={() => setHistoryOpen(true)}><Clock size={16}/> View history ({d.backups.length})</Button>
             <Button kind="primary" disabled={busy}

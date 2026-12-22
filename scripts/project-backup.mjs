@@ -13,6 +13,23 @@ async function collect(dir) {
       files[name] = await readFile(name);
   }
 }
+if (process.argv.includes("--client")) {
+  // A client needs restore instructions and their installer, not the developer project.
+  const { version } = JSON.parse(await readFile("package.json", "utf8"));
+  files["RECOVERY.txt"] = strToU8([
+    "PaintPro " + version + " for 64-bit Windows",
+    "",
+    "Keep the installer and a recent verified .db backup in a secure location.",
+    "This guide contains no store data. Your .db file contains business and login records.",
+    "",
+    "To recover on a new PC, install this version of PaintPro or a newer compatible version.",
+    "Complete first-time setup and sign in as administrator.",
+    "Open Settings > Backup & restore and select Restore from backup.",
+    "Select your .db backup and confirm with the current administrator password.",
+    "After the app restarts, sign in with the account from the restored backup.",
+    "Check the store name, balances and backup folder before recording new sales.",
+  ].join("\r\n"));
+} else {
 for (const dir of ["electron","src","prisma","scripts","assets","tests","docs"]) await collect(dir);
 for (const file of ["package.json","package-lock.json","index.html","tsconfig.json","vite.config.ts","vitest.config.ts","README.md",".gitignore"])
   files[file] = await readFile(file);
@@ -26,6 +43,7 @@ files["RECOVERY.txt"] = strToU8([
   "create .env containing DATABASE_URL=file:./paintpro.db then run npm ci, npm run build and npm start.",
   "To package a Windows installer run npm run dist. Dependencies require network access."
 ].join("\r\n"));
+}
 await mkdir(".data", {recursive:true});
 const archive = ".data/paintpro-project.zip";
 const pending = archive + "." + randomUUID() + ".partial";

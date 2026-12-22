@@ -2,10 +2,11 @@ import { createDocumentTemplates } from "../electron/document-template";
 import { productName } from "../electron/shades";
 import { previewAmount } from "../electron/return-values";
 import logo from "../assets/adnan-paint-store.png?inline";
+import sunriseMark from "../assets/sunrise-paints.png?inline";
 
 // An already-running desktop process may predate the estimate IPC action.
 // Use the frozen cart rates, without sending anything through sale checkout.
-const { estimateHtml } = createDocumentTemplates("", logo, "");
+const { estimateHtml } = createDocumentTemplates("", logo, sunriseMark);
 type Row = Record<string, any>;
 
 export function cartPreview(estimate: Row, data: Row, format: string) {

@@ -22,11 +22,21 @@ The React interface must run inside Electron. Opening the Vite URL in a normal b
 
 ## Windows distribution
 
+For a client handoff, build the single Windows installer with the following command.
+
+```powershell
+npm run dist:client
+```
+
+Send only `release/PaintPro Setup 1.0.33.exe`. The client recovery ZIP contains restore instructions only. Retain the installer separately from the store's database backups. A new computer starts at account setup. For upgrades, make a verified database backup before installing.
+
+For an internal developer build, the following command includes a copy of the project source in the recovery ZIP. Keep that build and its backups private.
+
 ```powershell
 npm run dist
 ```
 
-The NSIS installer is written to `release/PaintPro Setup 1.0.31.exe`. The unpacked application is `release/win-unpacked/PaintPro.exe`. The build includes the SQLite query engine and migration files; installation and operation require no external server. Internet is required only when installing build dependencies or downloading packaging tools for the first time.
+Both commands write to the same output directory. Copy the client installer to its delivery location before building another variant. The unpacked application is `release/win-unpacked/PaintPro.exe`. The build includes the SQLite query engine and migration files. Installation and operation require no external server. Internet is required only when installing build dependencies or downloading packaging tools for the first time.
 
 The generated installer is unsigned. Apply your organization's Windows code-signing certificate before commercial distribution. Signing credentials are deliberately not included in the source.
 

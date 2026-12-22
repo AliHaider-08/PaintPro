@@ -4,6 +4,7 @@ import { invoiceLineValues, stockValue } from "./return-values";
 import { StoreService, Row } from "./service";
 import { sum, lineTotal } from "./validation";
 import { z } from "zod";
+import { reportData } from "./report-data";
 export const reportNames = [
   "Daily sales",
   "Monthly sales",
@@ -48,7 +49,7 @@ export async function report(service: StoreService, input: unknown) {
   if (p.name === "Gross profit" || p.name === "Net profit")
     service.requirePrivacy(p.privacyToken);
   let totals;
-  const s: Row = await service.snapshot(),
+  const s: Row = await reportData(service,p.name,p.from,p.to),
     currency = s.settings.currency || "PKR";
   const date = (v: unknown) =>
     new Date(v as string).toLocaleDateString("en-CA");
@@ -81,12 +82,13 @@ export async function report(service: StoreService, input: unknown) {
       string,
       { gross: number; returns: number; quantity: number }
     >();
+    const brands = new Map<number,string>(s.variants.map(v=>[v.id,v.product.brand?.name]));
+    const saleById = new Map<number,Row>(s.sales.map(i=>[i.id,i]));
     const group = (sale: Row, item?: Row) =>
       p.name === "Monthly sales"
         ? date(sale.createdAt).slice(0, 7)
         : p.name === "Brand-wise sales"
-          ? s.variants.find((v) => v.id === item?.variantId)?.product.brand
-              ?.name || "Unbranded"
+          ? brands.get(item?.variantId) || "Unbranded"
           : p.name === "Product-wise sales"
             ? item?.description || "Unknown"
             : date(sale.createdAt);
@@ -117,7 +119,7 @@ export async function report(service: StoreService, input: unknown) {
         });
       } else add(group(sale), sale.total, 0, sum(sale.items, "quantity"));
     for (const r of salesReturns) {
-      const sale = s.sales.find((i) => i.id === r.saleId);
+      const sale = saleById.get(r.saleId);
       if (!sale || (mode && sale.mode !== mode)) continue;
       for (const ri of r.items) {
         const item = sale.items.find((i) => i.id === ri.saleItemId);
@@ -249,9 +251,24 @@ export async function report(service: StoreService, input: unknown) {
         invoices = customer
           ? s.sales
           : s.purchases.filter((i) => i.status === "RECEIVED");
+      const owners = new Map<number,number>();
+      const charges = new Map<number,Row[]>();
+      const credits = new Map<number,Row[]>();
+      for (const bill of invoices) {
+        const owner = customer ? bill.customerId : bill.supplierId;
+        if (owner == null) continue;
+        owners.set(bill.id,owner);
+        if (!charges.has(owner)) charges.set(owner,[]);
+        charges.get(owner)!.push(bill);
+      }
+      for (const entry of s.returns) {
+        const owner = owners.get(customer ? entry.saleId : entry.purchaseId);
+        if (owner == null) continue;
+        if (!credits.has(owner)) credits.set(owner,[]);
+        credits.get(owner)!.push(entry);
+      }
       for (const party of parties) {
-        const events: Row[] = invoices
-          .filter((i) => (customer ? i.customerId : i.supplierId) === party.id)
+        const events: Row[] = (charges.get(party.id) ?? [])
           .map((i) => ({
             at: customer ? i.createdAt : i.receivedAt,
             reference: i.number,
@@ -273,16 +290,7 @@ export async function report(service: StoreService, input: unknown) {
           })),
         );
         events.push(
-          ...s.returns
-            .filter(
-              (i) =>
-                i.type === (customer ? "SALE" : "PURCHASE") &&
-                invoices.some(
-                  (inv) =>
-                    inv.id === (customer ? i.saleId : i.purchaseId) &&
-                    (customer ? inv.customerId : inv.supplierId) === party.id,
-                ),
-            )
+          ...(credits.get(party.id) ?? [])
             .map((i) => ({
               at: i.createdAt,
               reference: i.number,

@@ -118,7 +118,50 @@ try {
           return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth &&
             el.closest(".card").offsetTop === nodes[0].closest(".card").offsetTop;
         })), tab + " balances must fit on one line at " + width);
-      if (width === 1366) await metrics.screenshot({path: path.join(directory, tab + "-cards.png")});
+      assert.ok(await page.locator(".udhaar-page .table-wrap").evaluate(el => el.scrollWidth <= el.clientWidth));
+      if (width === 1366) {
+        await metrics.screenshot({path: path.join(directory, tab + "-cards.png")});
+        await page.screenshot({path: path.join(directory, tab + "-udhaar.png")});
+      }
+    }
+    const balancesPage = page.locator(".udhaar-page");
+    const loanAction = tab === "Customer" ? "Lend to customer" : "Borrow from supplier";
+    for (const [action, title] of [
+      [loanAction, loanAction],
+      ["Statement", /statement/i],
+      tab === "Customer" ? ["Collect", "Collect payment"] : ["Pay", "Pay supplier"],
+    ]) {
+      await balancesPage.getByRole("button",{name:action,exact:true}).first().click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText(title).first().waitFor();
+      if (action === "Statement") {
+        await dialog.getByText(tab + " Account Statement", {exact:true}).waitFor();
+        await page.setViewportSize({width:1366,height:768});
+        await page.screenshot({path:path.join(directory,tab+"-account.png"),animations:"disabled"});
+        await page.evaluate(() => {
+          const print = window.print;
+          window.print = () => {
+            window.print = print;
+            window.dispatchEvent(new Event("beforeprint"));
+          };
+          window.addEventListener("beforeprint", () => document.body.dataset.printRequested = "true", {once:true});
+        });
+        await dialog.getByRole("button",{name:"Print Statement"}).click();
+        assert.equal(await page.locator("body").getAttribute("data-print-requested"),"true");
+        await page.emulateMedia({media:"print"});
+        assert.equal(await nav.isVisible(),false);
+        assert.equal(await dialog.locator("footer").isVisible(),false);
+        assert.ok(await dialog.locator(".statement-print-shop").isVisible());
+        assert.ok(await dialog.locator(".table-wrap").evaluate(el=>el.scrollWidth <= el.clientWidth));
+        await page.evaluate(() => {window.dispatchEvent(new Event("afterprint")); delete document.body.dataset.printRequested});
+        await page.emulateMedia({media:"screen"});
+        await page.pdf({path:path.join(directory,tab+"-statement.pdf"),format:"A4",margin:{top:"12mm",bottom:"12mm",left:"10mm",right:"10mm"}});
+        await dialog.getByRole("button",{name:"Close",exact:true}).click();
+        await dialog.waitFor({state:"hidden"});
+        continue;
+      }
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"hidden"});
     }
   }
   await nav.getByRole("button", {name:"Dashboard", exact:true}).click();
@@ -160,7 +203,7 @@ try {
   await page.getByRole("dialog").waitFor();
   const categories = (await call("snapshot")).categories.map(c => c.name);
   const shadeCategories = new Set([
-    "Paint", "Distemper", "Paint Oil", "Paint Spray", "Sunyre", "Interior Primer",
+    "Paint", "Paint Oil", "Paint Spray", "Sunyre", "Interior Primer",
     "Exterior Primer", "Aqua Stainmree", "Enamel Paint", "Exterior Paint",
     "Interior Emulsion", "Matt Finish", "Metallic Finish", "Tints & Colorants",
     "WetherSheet", "QA Custom",
@@ -252,6 +295,25 @@ try {
     await form.waitFor({ state: "hidden" });
     assert.equal((await call("snapshot")).variants[0].stock.quantity, expected);
   }
+  await page.setViewportSize({width:1366,height:768});
+  await nav.getByRole("button",{name:"Sales History",exact:true}).click();
+  await page.locator(".sales-history .history-list").getByRole("button",{name:"View",exact:true}).first().click();
+  const saleDetails = page.locator(".sale-details");
+  await saleDetails.getByText("QA Paint",{exact:false}).first().waitFor();
+  await page.locator(".toast").waitFor({state:"hidden"});
+  await page.screenshot({path:path.join(directory,"sale-details.png"),animations:"disabled"});
+  await saleDetails.getByRole("button",{name:"Invoice & print"}).click();
+  const preview = page.locator(".sale-preview");
+  for (const format of ["A4","A5","80","58"]) {
+    await preview.getByLabel("Invoice paper size").selectOption(format);
+    const sheet = preview.frameLocator("iframe");
+    await sheet.getByText("Invoice No. "+state.sales[0].number).waitFor();
+    await sheet.getByText(/QA Paint/).first().waitFor();
+    assert.ok(await preview.getByRole("button",{name:"Save PDF"}).isEnabled());
+    assert.ok(await preview.getByRole("button",{name:"Print",exact:true}).isEnabled());
+    await page.screenshot({path:path.join(directory,"sale-"+format+".png"),animations:"disabled"});
+  }
+  await page.keyboard.press("Escape");
   for (const [section, invoice] of [
     ["Suppliers", state.purchases[0]],
     ["Customers", state.sales[0]],
@@ -267,6 +329,10 @@ try {
       await page.keyboard.press("Escape");
     }
     await page.getByRole("button", { name: "Statement", exact: true }).first().click();
+    const account = page.locator(".account-statement");
+    await account.getByText((section === "Suppliers" ? "Supplier" : "Customer")+" Account Statement").waitFor();
+    assert.ok(await account.getByRole("button",{name:"Print Statement"}).isEnabled());
+    await page.screenshot({path:path.join(directory,section+"-statement.png"),animations:"disabled"});
     const link = page.getByRole("button", { name: invoice.number, exact: true });
     if (section !== "Suppliers") {
       const items = page.getByRole("table", { name: "Items bought on invoice " + invoice.number });
@@ -288,6 +354,15 @@ try {
   }
   await page.locator(".sidebar").getByRole("button",{name:"Purchases",exact:true}).click();
   const purchaseButton = name => page.getByRole("button",{name,exact:true});
+  await page.getByRole("row").filter({hasText:state.purchases[0].number}).getByRole("button",{name:"View",exact:true}).click();
+  const purchaseView = page.getByRole("dialog",{name:/Purchase bill/});
+  await purchaseView.getByText("Purchase total").waitFor();
+  assert.match(await purchaseView.locator(".invoice-due").innerText(),/80\.00/);
+  assert.ok(await purchaseView.getByRole("button",{name:"Return items"}).isEnabled());
+  await page.screenshot({path:path.join(directory,"purchase-view.png"),animations:"disabled"});
+  await purchaseButton("Print / PDF").click();
+  await page.frameLocator('iframe[title="Invoice"]').getByText("Purchase bill · "+state.purchases[0].number).waitFor();
+  await page.keyboard.press("Escape");
   await purchaseButton("New purchase").click();
   await purchaseButton("New product & pack").click();
   await categoryField("Category").selectOption({label:"Paint"});
@@ -330,6 +405,85 @@ try {
   await frame.getByText(/Silk Emulsion/).first().waitFor();
   assert.ok(await purchaseButton("Save PDF").isEnabled());
   await page.keyboard.press("Escape");
+  await page.locator(".sidebar").getByRole("button",{name:"Inventory",exact:true}).click();
+  await page.getByRole("heading",{name:"Stock Overview"}).waitFor();
+  await page.locator(".topbar .pos-clock").waitFor();
+  assert.equal(await page.locator(".pos-clock").count(),1);
+  assert.equal(await page.locator(".topbar-store span").innerText(),saved.settings.shopName);
+  await page.getByLabel("Search inventory").fill("Silk Emulsion");
+  const inventory = page.locator(".inventory-view");
+  assert.equal(await inventory.locator("tbody tr").count(),3);
+  for (const width of [1730,1366]) {
+    await page.setViewportSize({width,height:width === 1366 ? 768 : 875});
+    assert.ok(await inventory.locator(".table-wrap").evaluate(el=>el.scrollWidth <= el.clientWidth));
+    await page.screenshot({path:path.join(directory,"inventory-"+width+".png")});
+  }
+  await inventory.getByRole("button",{name:/Out of stock: 1/i}).click();
+  assert.equal(await inventory.locator("tbody tr").count(),1);
+  await inventory.getByLabel("Stock level").selectOption("");
+  assert.equal(await inventory.locator("tbody tr").count(),3);
+  await inventory.getByRole("row").filter({hasText:"Balti"}).getByRole("button",{name:"View ledger"}).click();
+  const ledger = page.locator(".stock-ledger");
+  await ledger.getByText("No stock movements yet").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Search inventory").fill("QA Paint");
+  await inventory.getByRole("button",{name:"View ledger"}).click();
+  await ledger.getByText(/Stock ledger/).waitFor();
+  const variant = saved.variants.find(v=>v.product.name==="QA Paint");
+  const movements = saved.movements.filter(m=>m.variantId===variant.id);
+  const quantities = movements.map(m=>m.quantity/1000);
+  const totals = await ledger.locator(".ledger-summary strong").allTextContents();
+  assert.deepEqual(totals.map(parseFloat),[variant.stock.quantity/1000,
+    quantities.reduce((s,n)=>s+Math.max(0,n),0), quantities.reduce((s,n)=>s-Math.min(0,n),0)]);
+  assert.ok(await ledger.locator(".ledger-in").count() && await ledger.locator(".ledger-out").count());
+  await page.locator(".toast").waitFor({state:"hidden"});
+  await page.screenshot({path:path.join(directory,"stock-ledger.png"),animations:"disabled"});
+  await page.emulateMedia({media:"print"});
+  assert.equal(await nav.isVisible(),false);
+  assert.equal(await ledger.locator("footer").isVisible(),false);
+  await page.emulateMedia({media:"screen"});
+  await page.pdf({path:path.join(directory,"stock-ledger.pdf"),format:"A4",margin:{top:"12mm",bottom:"12mm",left:"10mm",right:"10mm"}});
+  await ledger.getByRole("button",{name:"Close",exact:true}).click();
+  for (const kind of ["customer","supplier"]) {
+    const customer = kind === "customer";
+    const label = customer ? "Customer" : "Supplier";
+    const name = "Settlement test " + kind;
+    const party = await call("saveMaster",{entity:kind,values:{name,openingBalance:100}});
+    const openBalances = async () => {
+      await page.reload();
+      await nav.getByRole("button",{name:"Udhaar & Loans"}).click();
+      await page.getByRole("button",{name:label+" Udhaar",exact:true}).click();
+      assert.equal(await page.getByLabel("Balance filter").inputValue(),"due");
+      await page.getByLabel("Search balances").fill(name);
+    };
+    await openBalances();
+    const list = page.locator(".udhaar-page");
+    const row = list.getByRole("row").filter({hasText:name});
+    const dialog = page.getByRole("dialog");
+    for (const amount of ["40","60"]) {
+      await row.getByRole("button",{name:customer ? "Collect" : "Pay",exact:true}).click();
+      await dialog.getByLabel("Payment amount").fill(amount);
+      await dialog.getByRole("button",{name:"Record payment"}).click();
+      await dialog.waitFor({state:"hidden"});
+      if (amount === "40") assert.match(await row.innerText(),/60\.00/);
+    }
+    await openBalances();
+    assert.equal(await row.count(),0);
+    await list.getByRole("button",{name:"Settled (1)",exact:true}).click();
+    await row.getByText("Settled",{exact:true}).waitFor();
+    await row.getByRole("button",{name:"Statement"}).click();
+    await dialog.locator(".statement-summary").waitFor();
+    assert.equal(await dialog.locator(".table-wrap > table > tbody > tr").count(),3);
+    assert.match(await dialog.locator(".statement-summary strong").first().innerText(),/^Rs\s+0\.00$/);
+    await dialog.getByRole("button",{name:"Close",exact:true}).click();
+    await list.getByRole("button",{name:customer ? "Lend to customer" : "Borrow from supplier"}).click();
+    await dialog.getByLabel(label,{exact:true}).selectOption(String(party.id));
+    await dialog.getByLabel("Loan amount").fill("25");
+    await dialog.getByRole("button",{name:"Record loan"}).click();
+    await dialog.waitFor({state:"hidden"});
+    assert.equal(await page.getByLabel("Balance filter").inputValue(),"due");
+    assert.match(await row.innerText(),/25\.00/);
+  }
   await call("logout");
   await page.reload();
   await page.locator("input[name=username]").fill("cashier");
@@ -350,6 +504,16 @@ try {
   assert.equal(await page.locator(".pos-search input:focus").count(), 1);
   await page.locator(".pos-banner").waitFor();
   assert.equal(await page.locator("#discount").count(), 0);
+  const stockCard = page.locator(".product-card").filter({hasText:"QA Paint"}).first();
+  const available = (await call("snapshot")).variants.find(v=>v.product.name==="QA Paint").stock.quantity/1000;
+  assert.equal(await stockCard.locator(".stock-label").innerText(), "Available: "+available);
+  await stockCard.click();
+  assert.equal(await stockCard.locator(".stock-after").innerText(), "After sale: "+(available-1));
+  await page.getByLabel("Quantity for QA Paint").fill(String(available+2));
+  assert.equal(await stockCard.locator(".stock-after").innerText(),"Short by 2");
+  await page.screenshot({path:path.join(directory,"stock-labels.png")});
+  await purchaseButton("Clear").click();
+  assert.equal(await stockCard.locator(".stock-after").count(),0);
   // Simulate a running desktop process that predates the estimate command.
   await page.evaluate(() => {
     const original = window.paintpro.call;
@@ -360,6 +524,7 @@ try {
   });
   await purchaseButton("Estimate").click();
   await page.locator(".product-card").filter({hasText:"QA Paint"}).first().click();
+  assert.equal(await stockCard.locator(".stock-label").innerText(), "Available: "+available);
   await purchaseButton("Preview estimate").click();
   await frame.getByText(/ESTIMATE · EST-/).waitFor();
   await frame.getByText(/QA Paint · 1 L/).waitFor();

@@ -34,6 +34,8 @@ import {
   paymentSchema,
 } from "./validation";
 import { reverseFinancialEntry } from "./financial-corrections";
+import { dashboardActivity, groupDue, invoiceDue, partyTotals } from "./workspace";
+import { invoiceIndex, salesPage } from "./invoice-index";
 const shadeFields = {
   colour: z.string().trim().max(80).default(""),
   shadeCode: z.string().trim().max(40).default(""),
@@ -2070,11 +2072,11 @@ export class StoreService {
       products: [],
     };
   }
-  async snapshot() {
+  async snapshot(compact = false) {
     // Keep invoices, payments and stock on the same database revision across windows.
-    return this.transaction(tx => this.withinTransaction(tx).readSnapshot());
+    return this.transaction(tx => this.withinTransaction(tx).readSnapshot(compact));
   }
-  private async readSnapshot() {
+  private async readSnapshot(compact: boolean) {
     assert(this.user, "Please sign in");
     if (this.user.role === "Cashier") return this.cashierSnapshot();
     const midnight = new Date();
@@ -2121,26 +2123,27 @@ export class StoreService {
       }),
       this.db.unit.findMany(),
       this.db.productVariant.findMany({ include: variantInclude }),
-      this.db.customer.findMany({ include: { payments: true, loans: true } }),
+      this.db.customer.findMany({ include: { payments: compact ? {where:{saleId:null}} : true, loans: true } }),
       this.can("purchase")
         ? this.db.supplier.findMany({
-            include: { payments: true, loans: true, brand: true },
+            include: { payments: compact ? {where:{purchaseId:null}} : true, loans: true, brand: true },
           })
         : [],
-      this.db.sale.findMany({ orderBy: { id: "desc" }, include: salesInclude }),
-      this.can("purchase")
+      this.db.sale.findMany({ orderBy: { id: "desc" }, include: salesInclude,
+        ...(compact ? { where: {deletedAt:null}, take:5 } : {}) }),
+      !compact && this.can("purchase")
         ? this.db.purchase.findMany({
             orderBy: { id: "desc" },
             include: purchasesInclude,
           })
         : [],
       this.db.color.findMany(),
-      this.can("mixing")
+      !compact && this.can("mixing")
         ? this.db.mixingRecipe.findMany({
             include: { color: true, materials: true },
           })
         : [],
-      this.can("mixing")
+      !compact && this.can("mixing")
         ? this.db.mixingBatch.findMany({
             include: {
               outputVariant: { include: { stock: true } },
@@ -2148,22 +2151,22 @@ export class StoreService {
             },
           })
         : [],
-      this.can("expense")
+      !compact && this.can("expense")
         ? this.db.expense.findMany({ orderBy: { id: "desc" } })
         : [],
       this.db.cashAccount.findMany({
-        include: this.can("accounts") ? { transactions: true } : undefined,
+        include: !compact && this.can("accounts") ? { transactions: true } : undefined,
       }),
-      this.can("inventory")
+      !compact && this.can("inventory")
         ? this.db.stockMovement.findMany({
             orderBy: { id: "desc" },
             include: { variant: { include: { product: true } } },
           })
         : [],
-      this.can("inventory")
+      !compact && this.can("inventory")
         ? this.db.stockAdjustment.findMany({ orderBy: { id: "desc" } })
         : [],
-      this.can("returns")
+      !compact && this.can("returns")
         ? this.db.return.findMany({
             orderBy: { id: "desc" },
             include: { items: true },
@@ -2192,48 +2195,31 @@ export class StoreService {
       this.can("backup")
         ? this.db.backupLog.findMany({ orderBy: { id: "desc" } })
         : [],
-      this.can("accounts")
+      !compact && this.can("accounts")
         ? this.db.dailyClosing.findMany({ orderBy: { id: "desc" } })
         : [],
       this.db.customerPrice.findMany(),
-      this.db.financialReversal.findMany({
+      compact ? [] : this.db.financialReversal.findMany({
         where: this.can("accounts") ? {} : { kind: "customer" },
         orderBy: { id: "desc" },
         include: { user: { select: { name: true } } },
       }),
     ]);
-    const owing = (invoice: Row) =>
-      invoice.total -
-      sum(invoice.returns, "total") -
-      sum(invoice.payments, "amount") +
-      sum(invoice.returns, "refund");
+    const saleRows = sales.map(s => Object.assign(s, {outstanding:invoiceDue(s)}));
+    const purchaseRows = purchases.map(s => Object.assign(s, {outstanding:invoiceDue(s)}));
+    const customerDue = compact ? await partyTotals(this.db,true) : groupDue(saleRows,true);
+    const supplierDue = compact && this.can("purchase") ? await partyTotals(this.db,false) : groupDue(purchaseRows,false);
     const customerRows = customers.map((c) => ({
       ...c,
       loanBalance: sum(c.loans, "amount"),
-      balance:
-        sum(c.loans, "amount") +
-        c.openingBalance -
-        sum(
-          c.payments.filter((p) => !p.saleId),
-          "amount",
-        ) +
-        sales
-          .filter((s) => s.customerId === c.id)
-          .reduce((s, i) => s + owing(i), 0),
+      balance: sum(c.loans,"amount") + c.openingBalance + (customerDue.get(c.id) ?? 0)
+        - (compact ? 0 : sum(c.payments.filter(p => !p.saleId),"amount")),
     }));
     const supplierRows = suppliers.map((c) => ({
       ...c,
       loanBalance: sum(c.loans, "amount"),
-      balance:
-        sum(c.loans, "amount") +
-        c.openingBalance -
-        sum(
-          c.payments.filter((p) => !p.purchaseId),
-          "amount",
-        ) +
-        purchases
-          .filter((s) => s.supplierId === c.id && s.status === "RECEIVED")
-          .reduce((s, i) => s + owing(i), 0),
+      balance: sum(c.loans,"amount") + c.openingBalance + (supplierDue.get(c.id) ?? 0)
+        - (compact ? 0 : sum(c.payments.filter(p => !p.purchaseId),"amount")),
     }));
     const productRows = await this.db.product.findMany({
       include: {
@@ -2268,15 +2254,19 @@ export class StoreService {
       variants,
       customers: customerRows,
       suppliers: supplierRows,
-      sales: sales.map((s) => ({ ...s, outstanding: owing(s) })),
-      purchases: purchases.map((s) => ({ ...s, outstanding: owing(s) })),
+      sales: saleRows,
+      purchases: purchaseRows,
+      ...(compact ? {
+        activity: await dashboardActivity(this.db, midnight, action => this.can(action)),
+        movedVariants: this.can("inventory") ? (await this.db.stockMovement.groupBy({by:["variantId"]})).map(m=>m.variantId) : [],
+      } : {}),
       colors,
       recipes,
       batches,
       expenses,
       accounts: accounts.map((a: any) => ({
         ...a,
-        balance: a.openingBalance + sum(a.transactions || [], "amount"),
+        balance: compact ? undefined : a.openingBalance + sum(a.transactions || [], "amount"),
       })),
       movements,
       adjustments,
@@ -2290,6 +2280,55 @@ export class StoreService {
       reversals,
       user: this.user,
     };
+  }
+  async history(input: unknown) {
+    const p = z.object({
+      kind:z.enum(["sale","salesPage","purchase","customer","supplier","adjustments","ledger"]),
+      page:z.number().int().nonnegative().default(0),
+      id:id.optional(),
+    }).parse(input);
+    // Cashier access is intentionally limited to the POS catalog.
+    assert(this.user && this.user.role !== "Cashier", "You do not have permission for this operation");
+    if (p.kind === "ledger" || p.kind === "adjustments") {
+      this.need("inventory");
+      return this.transaction(async tx => {
+        const adjustments = p.kind === "adjustments" ? await tx.stockAdjustment.findMany({orderBy:{id:"desc"}}) : [];
+        const movements = await tx.stockMovement.findMany({
+          where:p.kind === "ledger" ? {variantId:id.parse(p.id)} : {reference:{in:adjustments.map(a=>a.reference)}},
+          orderBy:{id:"desc"},
+          select:{id:true,variantId:true,quantity:true,reference:true,type:true,reason:true,userId:true,createdAt:true,
+            variant:{select:{packageSize:true,product:{select:{name:true,shadeCode:true,colour:true}}}}},
+        });
+        return {adjustments,movements};
+      });
+    }
+    const customer = p.kind === "sale" || p.kind === "customer" || p.kind === "salesPage";
+    this.need(customer ? "sale" : "purchase");
+    this.need("profit");
+    if (p.kind === "salesPage") return this.transaction(tx=>salesPage(tx,p.page));
+    const partyId = p.kind === "customer" || p.kind === "supplier" ? id.parse(p.id) : undefined;
+    return this.transaction(async tx => {
+      if (!partyId && !p.id) {
+        const index = await invoiceIndex(tx,customer);
+        return customer ? {sales:index} : {purchases:index};
+      }
+      const billId = partyId ? undefined : p.id;
+      const bills = customer
+        ? await tx.sale.findMany({where:{id:billId,customerId:partyId},orderBy:{id:"desc"},include:salesInclude})
+        : await tx.purchase.findMany({where:{id:billId,supplierId:partyId},orderBy:{id:"desc"},include:purchasesInclude});
+      const invoices = bills.map(b=>({...b,outstanding:invoiceDue(b)}));
+      if (billId) {
+        assert(invoices.length === 1,"Invoice no longer available");
+        return {selectedInvoice:invoices[0]};
+      }
+      const party = !partyId ? undefined : customer
+        ? await tx.customer.findUniqueOrThrow({where:{id:partyId},include:{payments:true,loans:true}})
+        : await tx.supplier.findUniqueOrThrow({where:{id:partyId},include:{payments:true,loans:true}});
+      return {
+        ...(customer ? {sales:invoices} : {purchases:invoices}),
+        ...(party ? {party,returns:invoices.flatMap(i=>i.returns).sort((a,b)=>b.id-a.id)} : {}),
+      };
+    });
   }
   async execute(action: string, payload: unknown) {
     switch (action) {
@@ -2308,7 +2347,9 @@ export class StoreService {
       case "logout":
         return this.logout();
       case "snapshot":
-        return this.snapshot();
+        return this.snapshot((payload as Row)?.view === "workspace");
+      case "history":
+        return this.history(payload);
       case "saveMaster":
         return this.saveMaster(payload);
       case "sale":
