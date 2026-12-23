@@ -47,6 +47,10 @@ export async function startRendererFixture(root: string, directory: string) {
     entity: "customer",
     values: { name: "QA Customer", creditLimit: 20000000, openingBalance: 12345478.90 },
   });
+  await service.saveMaster({
+    entity: "customerPrice",
+    values: { customerId: customer.id, variantId: variant.id, price: 127 },
+  });
   const supplier = await service.saveMaster({
     entity: "supplier",
     values: { name: "QA Supplier", openingBalance: 390420 },
@@ -116,6 +120,7 @@ export async function startRendererFixture(root: string, directory: string) {
                 "payment",
                 "loan",
                 "purchase",
+                "sale",
                 "saveMaster",
                 "invoice",
                 "adjustment",

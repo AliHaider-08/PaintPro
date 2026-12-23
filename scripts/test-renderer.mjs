@@ -96,6 +96,19 @@ try {
   assert.equal(state.purchases[0].outstanding, 8000);
   assert.equal(state.sales[0].total, 30000);
   assert.equal(state.variants[0].stock.quantity, 10000);
+  const valuationCard = page.getByRole("button", {name:/Inventory Value/});
+  assert.equal(await page.getByText("Total Stock Items", {exact:true}).count(),0);
+  const asCents = text => Math.round(Number(text.replace(/[^0-9.-]/g,""))*100);
+  // 10 at 100, 2 sold, 2 received at 90. Selling prices and payment amounts are irrelevant.
+  assert.equal(asCents(await valuationCard.locator("strong").innerText()),98000);
+  await valuationCard.click();
+  const inventoryStock = page.locator(".inventory-stock");
+  await inventoryStock.getByText("Total Stock Items", {exact:true}).waitFor();
+  assert.equal(await inventoryStock.locator("strong").innerText(),"10");
+  assert.equal(await inventoryStock.locator(".stock-change").innerText(),"+10 today");
+  const inventoryTotal = page.locator(".inventory-value strong");
+  assert.equal(asCents(await inventoryTotal.innerText()),98000);
+  await page.locator(".sidebar nav").getByRole("button",{name:"Dashboard",exact:true}).click();
   await page.locator(".toast").waitFor({ state: "hidden" });
   await page.screenshot({
     path: path.join(directory, "dashboard.png"),
@@ -173,6 +186,10 @@ try {
     [1100, 700],
   ]) {
     await page.setViewportSize({ width, height });
+    assert(await page.locator(".dashboard-metric").evaluateAll(cards =>
+      cards.length === 4 && cards.every(card => card.scrollWidth <= card.clientWidth &&
+        card.querySelector("strong").getBoundingClientRect().height <=
+          parseFloat(getComputedStyle(card.querySelector("strong")).lineHeight) + 1)));
     await page.screenshot({
       path: path.join(directory, "dashboard-" + width + ".png"),
     });
@@ -410,8 +427,19 @@ try {
   await page.locator(".topbar .pos-clock").waitFor();
   assert.equal(await page.locator(".pos-clock").count(),1);
   assert.equal(await page.locator(".topbar-store span").innerText(),saved.settings.shopName);
+  const storeCents = saved.variants.reduce((n,v) =>
+    n + Math.round((v.stock?.quantity || 0)*v.cost/1000) + (v.stock?.remainder || 0),0);
+  assert.equal(asCents(await inventoryTotal.innerText()),storeCents);
+  const allItems = await inventoryStock.locator("strong").innerText();
+  const dailyChange = await inventoryStock.locator(".stock-change").innerText();
   await page.getByLabel("Search inventory").fill("Silk Emulsion");
+  assert.equal(await inventoryStock.locator("strong").innerText(),allItems);
+  assert.equal(await inventoryStock.locator(".stock-change").innerText(),dailyChange);
+  await inventoryStock.getByText("Filtered · 5",{exact:true}).waitFor();
   const inventory = page.locator(".inventory-view");
+  const filteredCost = inventory.locator(".inventory-value small");
+  assert.equal(asCents(await inventoryTotal.innerText()),storeCents);
+  assert.equal(asCents(await filteredCost.innerText()),155000);
   assert.equal(await inventory.locator("tbody tr").count(),3);
   for (const width of [1730,1366]) {
     await page.setViewportSize({width,height:width === 1366 ? 768 : 875});
@@ -419,7 +447,11 @@ try {
     await page.screenshot({path:path.join(directory,"inventory-"+width+".png")});
   }
   await inventory.getByRole("button",{name:/Out of stock: 1/i}).click();
+  assert.equal(await inventoryStock.locator("strong").innerText(),allItems);
+  await inventoryStock.getByText("Filtered · 0",{exact:true}).waitFor();
   assert.equal(await inventory.locator("tbody tr").count(),1);
+  assert.equal(asCents(await inventoryTotal.innerText()),storeCents);
+  assert.match(await filteredCost.innerText(),/Filtered.*0\.00/);
   await inventory.getByLabel("Stock level").selectOption("");
   assert.equal(await inventory.locator("tbody tr").count(),3);
   await inventory.getByRole("row").filter({hasText:"Balti"}).getByRole("button",{name:"View ledger"}).click();
@@ -484,6 +516,134 @@ try {
     assert.equal(await page.getByLabel("Balance filter").inputValue(),"due");
     assert.match(await row.innerText(),/25\.00/);
   }
+  await page.locator(".sidebar nav").getByRole("button", { name: "Point of Sale" }).click();
+  const cart = page.locator(".cart");
+  const pricing = cart.getByRole("group", { name: "Sale pricing" });
+  const shop = pricing.getByRole("button", { name: "Shop" });
+  const normal = pricing.getByRole("button", { name: "Normal" });
+  const rate = cart.getByLabel(/Shop price for QA Paint/);
+  const product = page.locator(".product-card").filter({ hasText: "QA Paint" }).first();
+  const gallon = page.locator(".product-card").filter({ hasText: "Silk Emulsion" }).filter({ hasText: "Gallon" });
+  await shop.click();
+  await gallon.getByText("Set in cart").waitFor();
+  await gallon.click();
+  const missingPrice = cart.getByLabel(/Shop price for .*Gallon/);
+  assert.equal(await missingPrice.inputValue(), "");
+  assert.match(await cart.locator(".normal-rate").innerText(), /500\.00/);
+  assert.ok(await cart.getByRole("button", { name: "Process Sale" }).isDisabled());
+  await missingPrice.fill("475");
+  assert.match(await cart.locator(".pos-total").innerText(), /475\.00/);
+  assert.match(await gallon.locator("strong").innerText(), /475\.00/);
+  await normal.click();
+  assert.match(await gallon.locator("strong").innerText(), /500\.00/);
+  assert.match(await cart.locator(".pos-total").innerText(), /500\.00/);
+  await cart.getByRole("button", { name: "Clear", exact: true }).click();
+  await product.click();
+  assert.equal(await normal.getAttribute("aria-pressed"), "true");
+  assert.match(await cart.locator(".pos-item-price").innerText(), /150\.00/);
+  await shop.click();
+  assert.equal(await rate.inputValue(), "130");
+  for (const input of ["", "0", "-1", "12.345", "1e2", "21474836.48", "150", "150.01"]) {
+    await rate.fill(input);
+    assert.ok(await cart.getByRole("button", { name: "Process Sale" }).isDisabled());
+  }
+  await page.keyboard.press("F9");
+  assert.equal(await page.locator(".pos-payment").count(), 0);
+  await rate.fill("111.99");
+  await cart.getByLabel("Customer", { exact: true }).selectOption(String(saved.customers[0].id));
+  assert.equal(await normal.getAttribute("aria-pressed"), "true");
+  assert.match(await cart.locator(".pos-item-price").innerText(), /150\.00/);
+  assert.match(await product.locator("strong").innerText(), /150\.00/);
+  await shop.click();
+  assert.equal(await rate.inputValue(), "127");
+  assert.match(await product.locator("strong").innerText(), /127\.00/);
+  await rate.fill("125.50");
+  await product.click();
+  await cart.getByRole("button", { name: "Increase quantity" }).click();
+  assert.match(await cart.locator(".pos-total").innerText(), /376\.50/);
+  await cart.getByRole("button", { name: "Estimate", exact: true }).click();
+  await product.click();
+  assert.equal(await pricing.count(), 0);
+  assert.match(await cart.locator(".pos-item-price").innerText(), /150\.00/);
+  await cart.getByRole("button", { name: "Sale", exact: true }).click();
+  assert.equal(await rate.inputValue(), "125.50");
+  await cart.getByLabel("Discount", { exact: true }).fill("10");
+  await cart.getByRole("button", { name: "Process Sale" }).click();
+  assert.equal(await page.getByLabel("Amount paid").inputValue(), "338.85");
+  await page.getByRole("button", { name: /Complete sale/ }).click();
+  await frame.getByText(/125\.50/).first().waitFor();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  assert.equal(await normal.getAttribute("aria-pressed"), "true");
+  const shopBill = (await call("snapshot")).sales[0];
+  assert.equal(shopBill.mode, "Wholesale");
+  assert.equal(shopBill.total, 33885);
+  await product.click();
+  assert.match(await cart.locator(".pos-item-price").innerText(), /150\.00/);
+
+  const kgUnit = saved.units.find(u => u.symbol === "kg");
+  const chuna = await call("saveMaster", { entity: "product", values: {
+    name: "QA Chuna", categoryId: saved.categories.find(c => c.name === "Chuna").id,
+  } });
+  const loose = await call("saveMaster", { entity: "variant", values: {
+    productId: chuna.id, packageSize: "1 kg", capacity: 1, unitId: kgUnit.id,
+    cost: 70, retail: 100, wholesale: 90, openingStock: 10,
+  } });
+  const brush = await call("saveMaster", { entity:"product", values:{
+    name:"Test Brush", categoryId:saved.categories.find(c=>c.name==="Brushes").id,
+  }});
+  await call("saveMaster", {entity:"variant", values:{
+    productId:brush.id, unitId:saved.units.find(u=>u.symbol==="pc").id, packageSize:"0.5 inch",
+    capacity:1, cost:50, retail:100, wholesale:80, openingStock:5,
+  }});
+  await page.reload();
+  await page.locator(".sidebar nav").getByRole("button", { name: "Point of Sale" }).click();
+  const kgCard = page.locator(".product-card").filter({ hasText: "QA Chuna" });
+  const kgAmount = cart.getByLabel(/Amount for QA Chuna/);
+  const kgWeight = cart.getByLabel(/Weight for QA Chuna/);
+  await page.locator(".product-card").filter({hasText:"Test Brush"}).first().click();
+  const brushCount = cart.getByLabel("Quantity for Test Brush");
+  await cart.getByRole("button", {name:"Decrease quantity"}).click();
+  assert.equal(await brushCount.inputValue(),"1");
+  await brushCount.fill("0.5");
+  assert.ok(await cart.getByRole("button",{name:"Process Sale"}).isDisabled());
+  await page.keyboard.press("F9");
+  assert.equal(await page.locator(".pos-payment").count(),0);
+  await brushCount.fill("2");
+  assert.match(await cart.locator(".pos-total").innerText(),/200\.00/);
+  await cart.getByRole("button",{name:"Clear",exact:true}).click();
+  await kgCard.click();
+  await kgAmount.fill("120");
+  assert.equal(await kgWeight.inputValue(), "1.2");
+  assert.equal(await kgCard.locator(".stock-after").innerText(), "After sale: 8.8 kg");
+  await shop.click();
+  assert.equal(await kgWeight.inputValue(), "1.333");
+  await cart.getByText("≈ 1,333 g", { exact: true }).waitFor();
+  await cart.getByLabel(/Shop price for QA Chuna/).fill("80");
+  assert.equal(await kgWeight.inputValue(), "1.5");
+  await kgWeight.fill("0.5");
+  assert.equal(await kgAmount.inputValue(), "40.00");
+  await normal.click();
+  assert.equal(await kgAmount.inputValue(), "50.00");
+  await cart.getByText("500 g", { exact: true }).waitFor();
+  for (const [field, value] of [[kgAmount, "0.01"], [kgAmount, "10.005"], [kgWeight, "0.0005"], [kgWeight, ""]]) {
+    await field.fill(value);
+    assert.ok(await cart.getByRole("button", { name: "Process Sale" }).isDisabled());
+  }
+  await kgAmount.fill("120");
+  await product.click();
+  assert.match(await cart.locator(".pos-total").innerText(), /270\.00/);
+  await cart.getByRole("button", { name: "Estimate", exact: true }).click();
+  await kgCard.click();
+  await kgAmount.fill("25");
+  assert.equal(await kgWeight.inputValue(), "0.25");
+  await cart.getByRole("button", { name: "Sale", exact: true }).click();
+  assert.equal(await kgWeight.inputValue(), "1.2");
+  await cart.getByRole("button", { name: "Process Sale" }).click();
+  assert.equal(await page.getByLabel("Amount paid").inputValue(), "270");
+  await page.getByRole("button", { name: /Complete sale/ }).click();
+  await frame.getByText(/QA Chuna · 1\.2 kg/).first().waitFor();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  assert.equal((await call("snapshot")).variants.find(v => v.id === loose.id).stock.quantity, 8800);
   await call("logout");
   await page.reload();
   await page.locator("input[name=username]").fill("cashier");
@@ -504,6 +664,11 @@ try {
   assert.equal(await page.locator(".pos-search input:focus").count(), 1);
   await page.locator(".pos-banner").waitFor();
   assert.equal(await page.locator("#discount").count(), 0);
+  assert.equal(await pricing.count(), 0);
+  await kgCard.click();
+  await kgAmount.fill("75");
+  assert.equal(await kgWeight.inputValue(), "0.75");
+  await cart.getByRole("button", { name: "Clear", exact: true }).click();
   const stockCard = page.locator(".product-card").filter({hasText:"QA Paint"}).first();
   const available = (await call("snapshot")).variants.find(v=>v.product.name==="QA Paint").stock.quantity/1000;
   assert.equal(await stockCard.locator(".stock-label").innerText(), "Available: "+available);
@@ -559,7 +724,10 @@ try {
         passed: true,
         checks: [
           "dashboard layouts, sales periods, quick actions and search",
+          "inventory cost, dashboard shortcut and independent filtered subtotals",
           "admin and cashier navigation",
+          "per-sale shop pricing, invoice, customer changes and estimate isolation",
+          "kilogram sale by amount or weight, mixed cart, cashier and stock deduction",
           "cashier restriction",
         ],
         artifacts: directory,

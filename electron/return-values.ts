@@ -56,6 +56,36 @@ export function returnValues(
   return credits;
 }
 
+export function isWholesalePrice(price: number | null | undefined, retail: number): price is number {
+  return price != null && price > 0 && price < retail;
+}
+
+// Older packs may have a copy of the retail price in the wholesale field.
+export function catalogPrice(
+  variant: { retail: number; wholesale: number },
+  mode: "Retail" | "Wholesale" | "Estimate",
+  customerPrice?: number,
+) {
+  if (mode === "Retail") return variant.retail;
+  if (mode === "Estimate") return customerPrice ?? variant.retail;
+  if (isWholesalePrice(customerPrice, variant.retail)) return customerPrice;
+  return isWholesalePrice(variant.wholesale, variant.retail) ? variant.wholesale : null;
+}
+
+// A money-first sale keeps the agreed amount and issues whole grams from stock.
+// Both operands are integer minor currency units within the database range.
+export function gramsForAmount(amount: number, pricePerKg: number) {
+  if (![amount, pricePerKg].every(n => Number.isInteger(n) && n > 0 && n <= 2147483647))
+    return 0;
+  const grams = Math.floor((amount * 1000 + Math.floor(pricePerKg / 2)) / pricePerKg);
+  return grams <= 2147483647 ? grams : 0;
+}
+
+export function kgLabel(grams: number, price: number, enteredAmount?: number) {
+  const rounded = enteredAmount !== undefined && grams * price !== enteredAmount * 1000;
+  return (rounded ? "≈ " : "") + grams / 1000 + " kg";
+}
+
 // Keep quantities in thousandths and amounts in paisa through rounding.
 export function lineAmount(price: number, quantity: number) {
   const numerator = BigInt(price) * BigInt(quantity) + 500n;
@@ -66,13 +96,18 @@ export function previewAmount(price: number, units: number) {
     ? lineAmount(Math.round(price), Math.round(units * 1000))
     : 0;
 }
-export function stockValue(v: {
+export type StockCost = {
   cost: number;
   stock?: { quantity: number; remainder?: number } | null;
-}) {
+};
+export function stockValue(v: StockCost) {
   return lineAmount(v.cost, v.stock?.quantity || 0) + (v.stock?.remainder || 0);
 }
-export function issueCost(v: Parameters<typeof stockValue>[0], units: number) {
+// Include each pack's rounding balance from partial sales and weighted costs.
+export function totalStockValue(variants: readonly StockCost[]) {
+  return variants.reduce((total, variant) => total + stockValue(variant), 0);
+}
+export function issueCost(v: StockCost, units: number) {
   const onHand = v.stock?.quantity || 0;
   return onHand > 0 && units <= onHand
     ? prorate(stockValue(v), units, onHand)

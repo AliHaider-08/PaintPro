@@ -4,8 +4,8 @@ import {ProductGrid} from "./product-grid";
 import {privacyPeriods,privacyRange,type PrivacyPeriod} from "./privacy-range";
 import { loanLabel } from "../electron/loan-label";
 import { fitPrintLayout } from "../electron/print-layout";
-import { pricedByPiece, pricedByKg, compatiblePackUnits, categorySizes, convertedQuantity, fixedSizes, packDefaults, purchaseCapacity } from "../electron/category-sizes";
-import { returnValues, previewAmount, stockValue } from "../electron/return-values";
+import { pricedByPiece, pricedByKg, soldByKg, compatiblePackUnits, categorySizes, convertedQuantity, fixedSizes, packDefaults, purchaseCapacity } from "../electron/category-sizes";
+import { catalogPrice, gramsForAmount, isWholesalePrice, returnValues, previewAmount, stockValue, totalStockValue, type StockCost } from "../electron/return-values";
 import React, {
   useEffect,
   useState,
@@ -1034,19 +1034,30 @@ function dailyChange(
     }) + "% vs yesterday"
   );
 }
+function useInventoryValue() {
+  const { data, can } = useApp();
+  const visible = can("profit");
+  return React.useMemo(
+    () => visible ? totalStockValue(data.variants) : null,
+    [visible, data.variants],
+  );
+}
 function DashboardMetric({
   change,
   label,
   value,
   icon: Icon,
+  onClick,
 }: {
   label: string;
   value: string;
   change: string;
   icon: typeof ShoppingCart;
+  onClick?: () => void;
 }) {
+  const Card = onClick ? "button" : "div";
   return (
-    <div className="dashboard-metric card">
+    <Card className="dashboard-metric card" onClick={onClick}>
       <span>
         <Icon size={28} />
       </span>
@@ -1055,9 +1066,9 @@ function DashboardMetric({
         <strong className={value.length > 12 ? "long-value" : ""}>
           {value}
         </strong>
-        <small>{change}</small>
+        <small>{change}{onClick && <ChevronRight size={13} aria-hidden="true" />}</small>
       </div>
-    </div>
+    </Card>
   );
 }
 function usePrivacy() {
@@ -1155,6 +1166,7 @@ function Dashboard() {
   const [privacy,setPrivacy]=useState(false);
   const [addingProduct, setAddingProduct] = useState(false);
   const { data: d, fmt, setPage, can } = useApp();
+  const inventoryValue = useInventoryValue();
   const [period, setPeriod] = useState(7);
   const today = TODAY();
   const activity = d.activity ?? d;
@@ -1185,10 +1197,6 @@ function Dashboard() {
         p.status === "RECEIVED" && date(p.receivedAt) === yesterday.date,
     ),
     "total",
-  );
-  const stockDelta = activity.stockDelta ?? sum(
-    d.movements.filter((m: Row) => date(m.createdAt) === today),
-    "quantity",
   );
   const [highlight, setHighlight] = useState<number | null>(null);
   const selected = highlight ?? period - 1;
@@ -1232,21 +1240,15 @@ function Dashboard() {
               icon={ShoppingBag}
             />
           )}
-          <DashboardMetric
-            label="Total Stock Items"
-            change={
-              stockDelta
-                ? (stockDelta > 0 ? "+" : "") + qty(stockDelta) + " today"
-                : "No change"
-            }
-            value={qty(
-              d.variants.reduce(
-                (total: number, v: Row) => total + (v.stock?.quantity || 0),
-                0,
-              ),
-            )}
-            icon={Package}
-          />
+          {inventoryValue !== null && (
+            <DashboardMetric
+              label="Inventory Value"
+              value={fmt(inventoryValue)}
+              change="At cost"
+              icon={Wallet}
+              onClick={can("inventory") ? () => setPage("Inventory") : undefined}
+            />
+          )}
           {d.user.role==="Admin" && <button className="dashboard-metric card privacy-card" onClick={()=>setPrivacy(true)} aria-label="Privacy Account">
             <span><LockKeyhole size={27}/></span>
             <div>Privacy Account<strong>Locked</strong><small>Unlock <ChevronRight size={13}/></small></div>
@@ -1450,20 +1452,9 @@ function Dashboard() {
           />
 
           <Stat
-            label={can("profit") ? "Inventory value" : "Products in catalog"}
-            value={
-              can("profit")
-                ? fmt(
-                    d.variants.reduce(
-                      (s: number, v: Row) =>
-                        s +
-                        stockValue(v as any),
-                      0,
-                    ),
-                  )
-                : d.products.length
-            }
-            caption={`${d.products.length} products · ${d.variants.length} packaging variants`}
+            label="Products in catalog"
+            value={d.products.length}
+            caption={`${d.variants.length} packaging variants`}
             icon={Boxes}
           />
         </div>
@@ -1693,8 +1684,8 @@ function fields(entity: string, d: Row): FieldDef[] {
           required: true,
         },
         { key: "cost", label: "Purchase cost", type: "number" },
-        { key: "retail", label: "Retail price", type: "number" },
-        { key: "wholesale", label: "Wholesale price", type: "number" },
+        { key: "retail", label: "Retail price", type: "number", hint: "Selling price for Normal sales." },
+        { key: "wholesale", label: "Wholesale price", type: "number", hint: "Lower unit price for Shop sales." },
         { key: "minimum", label: "Minimum stock", type: "number" },
         {
           key: "openingStock",
@@ -3180,7 +3171,7 @@ function Catalog() {
                     key: "wholesale",
                     label: "Wholesale",
                     className: "mono",
-                    render: (v: Row) => fmt(v.wholesale),
+                    render: (v: Row) => isWholesalePrice(v.wholesale, v.retail) ? fmt(v.wholesale) : "Set in cart",
                   },
                   {
                     key: "stock",
@@ -3512,7 +3503,10 @@ function Lines({ items, setItems, pricing = false }: any) {
           Add line
         </Button>
       </div>
-      {items.map((item: Row, index: number) => (
+      {items.map((item: Row, index: number) => {
+        const selected = d.variants.find((v: Row) => v.id === +item.variantId);
+        const step = pricedByPiece(selected?.product.category?.name, selected?.packageSize, selected?.unit.symbol) ? 1 : 0.001;
+        return (
         <div className="line-item" key={item.lineKey ?? index}>
           <Field label={<>{pricing && <Package aria-hidden="true" />}Product</>}>
             <PurchaseProduct
@@ -3537,8 +3531,8 @@ function Lines({ items, setItems, pricing = false }: any) {
             <input
               required
               type="number"
-              min="0.001"
-              step="0.001"
+              min={step}
+              step={step}
               value={item.quantity}
               onChange={(e) => update(index, "quantity", e.target.value)}
             />
@@ -3566,16 +3560,15 @@ function Lines({ items, setItems, pricing = false }: any) {
             <X size={17} />
           </button>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
-function sellingPrice(data: Row, variant: Row, customerId: number) {
-  return (
-    data.prices.find(
-      (p: Row) => p.customerId === customerId && p.variantId === variant.id,
-    )?.price ?? variant.retail
-  );
+function parsePriceCents(input: string) {
+  if (!/^\d*(?:\.\d{0,2})?$/.test(input)) return null;
+  const cents = Math.round(Number(input) * 100);
+  return cents > 0 && cents <= 2147483647 ? cents : null;
 }
 
 function SettleBalance(props: any) {
@@ -4157,10 +4150,11 @@ function ProductStock({variant, line}: {variant: Row; line?: Row}) {
   const available = variant.stock?.quantity ?? 0;
   const requested = Math.round(Number(line?.quantity || 0) * 1000);
   const remaining = available - requested;
+  const unit = soldByKg(variant.product.category?.name, variant.packageSize, variant.unit.symbol) ? " kg" : "";
   return <span className="stock-label" data-empty={available <= 0}>
-    {available ? "Available: " + qty(available) : "Out of stock · 0"}
+    {available ? "Available: " + qty(available) + unit : "Out of stock · 0"}
     {requested > 0 && <span className="stock-after" data-short={remaining < 0}>
-      {remaining < 0 ? "Short by " + qty(-remaining) : "After sale: " + qty(remaining)}
+      {remaining < 0 ? "Short by " + qty(-remaining) + unit : "After sale: " + qty(remaining) + unit}
     </span>}
   </span>;
 }
@@ -4187,6 +4181,7 @@ function POS() {
     setGlobalSearch: setSearch,
   } = useApp();
   const [estimating, setEstimating] = useState(false);
+  const [shopPricing, setShopPricing] = useState(false);
   const [estimate, setEstimate] = useState<Row | null>(null);
   const [walkInName, setWalkInName] = useState("");
   const [otherCart, setOtherCart] = useState({items:[] as Row[],customerId:"",discount:"0",percent:true});
@@ -4205,45 +4200,97 @@ function POS() {
       accountId: d.accounts[0]?.id,
     }),
     [invoice, setInvoice] = useState<number | null>(null);
-  const getPrice = (v: Row | undefined) =>
-    v ? sellingPrice(d, v, +customerId) : 0;
-  const unavailable = items.some(
-    (item) =>
-      !d.variants.some(
-        (v: Row) => v.id === item.variantId && v.active && v.product.active,
-      ),
-  );
+  const shopSale = !estimating && can("discount") && shopPricing;
+  const mode = shopSale ? "Wholesale" : "Retail";
+  function getPrice(v: Row | undefined) {
+    if (!v) return 0;
+    const saved = (shopSale || estimating) && customerId ? d.prices.find(
+      (p: Row) => p.customerId === +customerId && p.variantId === v.id,
+    ) : undefined;
+    return catalogPrice({ retail: v.retail, wholesale: v.wholesale }, estimating ? "Estimate" : mode, saved?.price);
+  }
+  const lines = items.map((item) => {
+    const variant = d.variants.find((v: Row) => v.id === item.variantId);
+    const edited = shopSale && item.shopPrice !== undefined;
+    const rate = edited ? parsePriceCents(item.shopPrice) : getPrice(variant);
+    const price = shopSale && !isWholesalePrice(rate, variant?.retail) ? null : rate;
+    const perKg = !!variant && soldByKg(variant.product.category?.name, variant.packageSize, variant.unit.symbol);
+    // Only the last field edited is authoritative. A rate change recomputes the other one.
+    const byAmount = perKg && item.kgAmount !== undefined;
+    const kgAmountCents = byAmount ? parsePriceCents(item.kgAmount) : undefined;
+    const grams = byAmount ? gramsForAmount(kgAmountCents ?? 0, price ?? 0)
+      : Math.round(+item.quantity * 1000);
+    const quantity = byAmount ? (grams ? grams / 1000 : "") : item.quantity;
+    const validWeight = !perKg || (grams > 0 && grams <= 2147483647 &&
+      /^\d*(?:\.\d{0,3})?$/.test(String(quantity)));
+    const total = validWeight ? kgAmountCents ?? previewAmount(price ?? 0, +quantity) : 0;
+    const rounded = !!(byAmount && grams && price && grams * price !== total * 1000);
+    const invalidWeight = perKg && (!validWeight || total <= 0 || total > 2147483647);
+    return { item, variant, edited, price, total, quantity, perKg, kgAmountCents, rounded, invalidWeight };
+  });
+  const onlyKg = lines.length > 0 && lines.every(line => line.perKg);
+  const currency = d.settings.currency === "PKR" ? "Rs" : d.settings.currency;
+  function billItems() {
+    return lines.map(({ item, edited, price, quantity, kgAmountCents }) => ({
+      variantId: item.variantId, quantity,
+      ...(edited ? { unitPriceCents: price } : {}),
+      ...(kgAmountCents !== undefined ? { kgAmountCents } : {}),
+    }));
+  }
+  const cartByVariant = new Map(lines.map((line) => [line.item.variantId, line]));
+  function displayPrice(v: Row) {
+    const line = cartByVariant.get(v.id);
+    const price = line ? line.price : getPrice(v);
+    return price === null ? "Set in cart" : fmt(price);
+  }
+  const invalidPrice = lines.some((line) => line.price === null);
+  const invalidWeight = lines.some((line) => line.invalidWeight);
+  const invalidPiece = lines.some(({ variant, quantity }) => variant &&
+    pricedByPiece(variant.product.category?.name, variant.packageSize, variant.unit.symbol) &&
+    !Number.isInteger(+quantity));
+  const unavailable = lines.some(({ variant }) => !variant?.active || !variant.product.active);
   const { notify } = useApp();
-  const subtotal = items.reduce(
-      (s, i) =>
-        s +
-        previewAmount(getPrice(d.variants.find((v: Row) => v.id === i.variantId)), +i.quantity),
-      0,
-    ),
+  const subtotal = lines.reduce((sum, line) => sum + line.total, 0),
     discountCents = Math.round(
       percent ? (subtotal * +discount) / 100 : +discount * 100,
     ),
     total = Math.max(0, subtotal - discountCents);
-  const lastSubtotal = useRef(subtotal);
+  const cartValue = JSON.stringify([subtotal, lines.filter(line => line.perKg).map(line => [line.price, line.quantity])]);
+  const lastCartValue = useRef(cartValue);
   useEffect(() => {
-    if (paying && (unavailable || lastSubtotal.current !== subtotal)) {
+    if (paying && (unavailable || lastCartValue.current !== cartValue)) {
       setPaying(false);
       setPayment((p) => ({ ...p, amount: 0 }));
       notify("The store updated this cart. Review it before payment.");
     }
-    lastSubtotal.current = subtotal;
-  }, [subtotal, paying, unavailable, notify]);
+    lastCartValue.current = cartValue;
+  }, [cartValue, paying, unavailable, notify]);
   const invalid =
     unavailable ||
+    invalidPrice ||
+    invalidWeight ||
+    invalidPiece ||
     !items.length ||
     busy ||
     +discount < 0 ||
     discountCents > subtotal ||
     (percent && +discount > 100) ||
-    items.some((i) => !(+i.quantity > 0));
+    lines.some((line) => !(+line.quantity > 0));
+  function restoreNormalPrices() {
+    setShopPricing(false);
+    setItems(items.map(({ shopPrice, ...item }) => item));
+  }
+  function chooseCustomer(id: string) {
+    if (shopSale && (customerId || lines.some((line) => line.edited))) {
+      restoreNormalPrices();
+      notify("Customer changed. Normal prices restored.");
+    }
+    setCustomer(id);
+  }
   function clearCart() {
     setItems([]);
     if (estimating) setWalkInName("");
+    else setShopPricing(false);
     setDiscount("0");
     setPayment({ amount: 0, method: "Cash", accountId: d.accounts[0]?.id });
     setCustomer("");
@@ -4266,17 +4313,19 @@ function POS() {
       cart:{
         customerId:customerId ? +customerId : undefined,
         name:customerId ? "" : walkInName,
-        items, discount:discountCents/100,
-        prices:items.map(i=>getPrice(d.variants.find((v:Row)=>v.id===i.variantId))),
+        items:billItems(), discount:discountCents/100,
+        prices:lines.map((line) => line.price),
       },
     });
   }
   const add = (v: Row) => {
-    const exists = items.find((i) => i.variantId === v.id);
+    const exists = cartByVariant.get(v.id);
     setItems(
       exists
         ? items.map((i) =>
-            i.variantId === v.id ? { ...i, quantity: +i.quantity + 1 } : i,
+            i.variantId === v.id
+              ? { ...i, kgAmount: undefined, quantity: (Math.round(+exists.quantity * 1000) + 1000) / 1000 }
+              : i,
           )
         : [...items, { variantId: v.id, quantity: 1 }],
     );
@@ -4303,11 +4352,11 @@ function POS() {
         "sale",
         {
           customerId: customerId ? +customerId : undefined,
-          mode: "Retail",
+          mode,
           expectedSubtotal: subtotal,
           discount: discountCents / 100,
           payment,
-          items,
+          items: billItems(),
         },
         "Sale completed",
       );
@@ -4469,7 +4518,7 @@ function POS() {
                 key={v.id}
                 onClick={() => add(v)}
               >
-                <ProductStock variant={v} line={estimating ? undefined : items.find(i => i.variantId === v.id)} />
+                <ProductStock variant={v} line={estimating ? undefined : cartByVariant.get(v.id)} />
                 <div className="product-visual">
                   <POSArtwork product={v.product} />
                 </div>
@@ -4478,7 +4527,7 @@ function POS() {
                   {v.product.brand?.name && v.product.brand.name+" · "}{v.packageSize} · {v.unit.symbol}
                 </p>
                 <div>
-                  <strong>{fmt(getPrice(v))}</strong>
+                  <strong>{displayPrice(v)}</strong>
                   <span>
                     <Plus size={17} />
                   </span>
@@ -4523,44 +4572,53 @@ function POS() {
             <h3>{estimating ? "Estimate" : "Current Cart"}</h3>
             {items.length > 0 && <Badge>{items.length}</Badge>}
           </span>
-          <button className="link" disabled={!items.length && !(estimating && (walkInName || customerId))} onClick={clearCart}>
+          <button className="link" disabled={!items.length && !shopSale && !(estimating && (walkInName || customerId))} onClick={clearCart}>
             <Trash2 size={16} /> Clear
           </button>
         </div>
         <div className="cart-controls">
-          {!estimating && can("parties") && (
-            <button
-              className="link add-pos-customer"
-              onClick={() => setAddingCustomer(true)}
-            >
-              + Add customer
-            </button>
+          <div className="cart-buyer">
+            {!estimating && can("parties") && (
+              <button
+                className="link add-pos-customer"
+                onClick={() => setAddingCustomer(true)}
+              >
+                + Add customer
+              </button>
+            )}
+            <Field label="Customer">
+              <select value={customerId} onChange={(e) => chooseCustomer(e.target.value)}>
+                <option value="">Walk-in customer</option>
+                {d.customers.map((c: Row) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                    {c.phone ? " · " + c.phone : " · #" + c.id}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          {!estimating && can("discount") && (
+            <div className="field sale-pricing" role="group" aria-label="Sale pricing">
+              <span>Pricing</span>
+              <div>
+                <button aria-pressed={!shopSale} onClick={restoreNormalPrices}
+                  title="Use the selling price set for each pack">Normal</button>
+                <button aria-pressed={shopSale} onClick={() => setShopPricing(true)}
+                  title="Use wholesale prices or enter an agreed price for this sale"><Store size={14}/> Shop</button>
+              </div>
+            </div>
           )}
-          <Field label="Customer">
-            <select
-              value={customerId}
-              onChange={(e) => {
-                setCustomer(e.target.value);
-              }}
-            >
-              <option value="">Walk-in customer</option>
-              {d.customers.map((c: Row) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.phone ? " · " + c.phone : " · #" + c.id}
-                </option>
-              ))}
-            </select>
-          </Field>
           {estimating && !customerId && <input className="quote-name" aria-label="Name on estimate" placeholder="Walk-in name (optional)"
             maxLength={120} value={walkInName} onChange={e=>setWalkInName(e.target.value)}/>}
         </div>
         <div className="cart-columns" aria-hidden="true">
-          <span>Product</span><span>Qty</span><span>Price</span><span>Total</span>
+          <span>Product</span><span>{onlyKg ? "Weight (kg)" : "Qty"}</span>
+          <span>{onlyKg ? (shopSale ? "Shop / kg" : "Rate / kg") : shopSale ? "Wholesale" : "Price"}</span>
+          <span>{onlyKg ? `Amount (${currency})` : "Total"}</span>
         </div>
         <div className="cart-lines">
-          {items.map((item, index) => {
-            const v = d.variants.find((v: Row) => v.id === item.variantId);
+          {lines.map(({ item, variant: v, price, total: lineTotal, perKg, quantity, invalidWeight: badWeight, rounded }, index) => {
             if (!v?.active || !v.product.active)
               return (
                 <div key={item.variantId} className="cart-line">
@@ -4574,15 +4632,34 @@ function POS() {
                   </Button>
                 </div>
               );
+            const piece = pricedByPiece(v.product.category?.name, v.packageSize, v.unit.symbol);
             return (
-              <div className="cart-line pos-item" key={v.id}>
+              <div className={`cart-line pos-item${perKg ? " kg-item" : ""}`} key={v.id}>
                 <div className="pos-item-name">
                   <span className="pos-mini"><POSArtwork product={v.product}/></span>
                   <div>
-                  <b><ShadeDot product={v.product}/>{productName(v.product)}</b>
-                  <small>{v.packageSize}</small>
+                    <b><ShadeDot product={v.product}/>{productName(v.product)}</b>
+                    <small>{perKg ? "Per kg" : v.packageSize}</small>
                   </div>
+                  {shopSale && <small className="normal-rate">Normal {fmt(v.retail)}</small>}
                 </div>
+                {perKg ? (
+                  <label className="kg-field">
+                    {!onlyKg && <span>Weight (kg)</span>}
+                    <input
+                      aria-label={`Weight for ${productName(v.product)} (kg)`}
+                      inputMode="decimal" placeholder="kg"
+                      value={quantity}
+                      aria-invalid={badWeight && item.kgAmount === undefined}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setItems(items.map((i, n) =>
+                        n === index ? { ...i, quantity: e.target.value, kgAmount: undefined } : i))}
+                    />
+                    {!badWeight && (rounded || +quantity < 1) && (
+                      <span>{rounded && "≈ "}{Math.round(+quantity * 1000).toLocaleString("en")} g</span>
+                    )}
+                  </label>
+                ) : (
                   <div className="quantity-control">
                     <button
                       aria-label="Decrease quantity"
@@ -4592,7 +4669,7 @@ function POS() {
                             n === index
                               ? {
                                   ...i,
-                                  quantity: Math.max(0.001, +i.quantity - 1),
+                                  quantity: Math.max(piece ? 1 : 0.001, +i.quantity - 1),
                                 }
                               : i,
                           ),
@@ -4604,8 +4681,9 @@ function POS() {
                     <input
                       aria-label={`Quantity for ${productName(v.product)}`}
                       type="number"
-                      min="0.001"
-                      step="0.001"
+                      min={piece ? 1 : 0.001}
+                      step={piece ? 1 : 0.001}
+                      aria-invalid={piece && !Number.isInteger(+item.quantity)}
                       value={item.quantity}
                       onChange={(e) =>
                         setItems(
@@ -4632,12 +4710,40 @@ function POS() {
                       <Plus size={13} />
                     </button>
                   </div>
-                <span className="pos-item-price">{fmt(getPrice(v))}
-                  {v.packageSize==="1 kg" && pricedByKg(v.product.category?.name) ? " / kg" : v.packageSize === "1 ft" && v.unit?.symbol === "ft" ? " / ft" : ""}
+                )}
+                <span className="pos-item-price">
+                  {perKg && !onlyKg && <small>Rate / kg</small>}
+                  {shopSale ? (
+                    <input
+                      className="shop-price"
+                      aria-label={`Shop price for ${productName(v.product)} · ${v.packageSize}`}
+                      aria-invalid={price === null}
+                      inputMode="decimal"
+                      placeholder="Enter rate"
+                      value={item.shopPrice ?? (price === null ? "" : price / 100)}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setItems(items.map((i, n) =>
+                        n === index ? { ...i, shopPrice: e.target.value } : i))}
+                    />
+                  ) : fmt(price ?? 0)}
+                  {v.packageSize === "1 ft" && v.unit?.symbol === "ft" ? " / ft" : ""}
                 </span>
-                  <strong>
-                    {fmt(previewAmount(getPrice(v), +item.quantity))}
-                  </strong>
+                {perKg ? (
+                  <label className="kg-field kg-amount">
+                    {!onlyKg && <span>Amount ({currency})</span>}
+                    <input
+                      aria-label={`Amount for ${productName(v.product)} (${currency})`}
+                      inputMode="decimal" placeholder={currency}
+                      value={item.kgAmount ?? (badWeight ? "" : (lineTotal / 100).toFixed(2))}
+                      aria-invalid={badWeight && item.kgAmount !== undefined && price !== null}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setItems(items.map((i, n) =>
+                        n === index ? { ...i, kgAmount: e.target.value } : i))}
+                    />
+                  </label>
+                ) : (
+                  <strong>{price === null ? "—" : fmt(lineTotal)}</strong>
+                )}
                   <button
                     className="icon-btn"
                     aria-label={estimating ? "Remove from estimate" : "Remove from sale"}
@@ -4661,7 +4767,7 @@ function POS() {
         <div className="cart-totals">
           <p>
             <span>{estimating && !discountCents ? "Estimated total" : "Subtotal"}</span>
-            <b>{fmt(subtotal)}</b>
+            <b>{invalidPrice || invalidWeight ? "—" : fmt(subtotal)}</b>
           </p>
           {can("discount") && (
             <p>
@@ -4693,9 +4799,12 @@ function POS() {
           {(!estimating || (items.length > 0 && discountCents > 0)) && (
             <p className="pos-total">
               <span>{estimating ? "Estimated total" : "Total Amount"}</span>
-              <b>{fmt(total)}</b>
+              <b>{invalidPrice || invalidWeight ? "—" : fmt(total)}</b>
             </p>
           )}
+          {invalidPrice && <p className="shop-price-error" role="alert">Enter a positive wholesale price below Normal, with up to two decimal places.</p>}
+          {invalidPiece && <p className="shop-price-error" role="alert">Enter a whole number for products sold by the piece.</p>}
+          {!invalidPrice && invalidWeight && <p className="shop-price-error" role="alert">Enter a positive weight (up to 3 decimals) or amount (up to 2 decimals) for at least 1 gram.</p>}
           {estimating && <p className="estimate-note">Temporary only · No sale, payment or stock change</p>}
           <Button
             kind="primary"
@@ -4720,8 +4829,7 @@ function POS() {
           <div className="cart-totals pos-payment">
             <p>
               <span>
-                {d.customers.find((c: Row) => c.id === +customerId)?.name ||
-                  "Walk-in customer"}
+                {customer?.name || "Walk-in customer"}{shopSale && " · Shop pricing"}
               </span>
               <b>{fmt(subtotal)}</b>
             </p>
@@ -4814,7 +4922,7 @@ function POS() {
           record={{}}
           onClose={() => setAddingCustomer(false)}
           onSaved={(id: number) => {
-            setCustomer(String(id));
+            chooseCustomer(String(id));
             setAddingCustomer(false);
           }}
         />
@@ -4837,6 +4945,8 @@ function POS() {
 function Invoice({ id, onClose, onDone, kind = "sale", estimate }: any) {
   const { data: d, run, fail, busy } = useApp();
   const quoting = kind === "estimate";
+  const salePrinter = kind === "sale" && d.settings.salesPrinterFallback === "default";
+  const printerLabel = d.settings.printerName || (salePrinter ? "Windows default printer" : "Windows print dialog");
   const bill = !quoting && (kind === "purchase" ? d.purchases : d.sales).find((row: Row) => row.id === id);
   const paper = useRef<HTMLIFrameElement>(null);
   const [localPrint, setLocalPrint] = useState(false);
@@ -4896,9 +5006,10 @@ function Invoice({ id, onClose, onDone, kind = "sale", estimate }: any) {
         </select>
         <h3><Printer /> Printer</h3>
         <span className="muted printer-summary">
-          {localPrint ? "Windows print dialog" : <>{d.settings.printerName || "Windows print dialog"} ·{" "}
+          {localPrint ? "Windows print dialog" : <>{printerLabel} ·{" "}
           {d.settings.printCopies || 1}{" "}
-          {Number(d.settings.printCopies || 1) === 1 ? "copy" : "copies"}</>}
+          {Number(d.settings.printCopies || 1) === 1 ? "copy" : "copies"}
+          {kind === "sale" && " · Single-sided"}</>}
         </span>
         <span className="toolbar-spacer" />
         <Button
@@ -5744,7 +5855,7 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
             placeholder={key==="quantity"?"0":"—"} value={p[key]} readOnly={(key==="retail"&&!!p.old)} onChange={e=>update(index,key,e.target.value)}/>;
           return <div key={keyFor(index)} className={"pack-row"+(+p.quantity>0?" chosen":"")}>
             {size?<strong>{size}{p.old&&<small>Existing</small>}</strong>:<input aria-label={label("pack size")} required={+p.quantity>0} placeholder="Enter size" maxLength={250} value={p.packageSize} onChange={e=>update(index,"packageSize",e.target.value)}/>}
-            {input("quantity","quantity",perPiece?"1":".001")}
+            {input("quantity","quantity",perPiece || p.symbol==="pc"?"1":".001")}
             <select aria-label={label("unit")} disabled={p.locked} value={p.unitId} onChange={e=>update(index,"unitId",e.target.value)}>
               {d.units.map((u:Row)=><option key={u.id} value={u.id}>{u.symbol}</option>)}
             </select>
@@ -5770,7 +5881,8 @@ function PurchaseProductForm({supplier,onSaved,onClose}:any){
           </Field>)}</div>
       </div>}
       {selected.some(p=>!p.old)&&<details className="pack-extra"><summary>Wholesale prices (optional)</summary>
-        <div className="purchase-fields">{packs.map((p,index)=>+p.quantity>0&&!p.old?<Field key={index} label={p.packageSize+" wholesale price"}><input type="number" step=".01" min="0" placeholder={String(p.retail)} value={p.wholesale??""} onChange={e=>update(index,"wholesale",e.target.value)}/></Field>:null)}</div>
+        <small>Enter a price below the selling price or leave it blank to set it in the Shop cart.</small>
+        <div className="purchase-fields">{packs.map((p,index)=>+p.quantity>0&&!p.old?<Field key={index} label={p.packageSize+" wholesale price"}><input type="number" step=".01" min="0" placeholder="Set in cart" value={p.wholesale??""} onChange={e=>update(index,"wholesale",e.target.value)}/></Field>:null)}</div>
       </details>}
       {error&&<p role="alert" className="shade-error">{error}</p>}
       <div className="pack-footer"><div className="total-banner">Purchase subtotal<strong aria-live="polite">{fmt(total)}</strong></div>
@@ -5796,7 +5908,7 @@ function PurchaseBill({items, setItems, supplier, ordered, discount, charges}: a
         const name=variant ? productName(variant.product) : "Unavailable product";
         const label=name+" "+(variant?.packageSize??"");
         const edit=editing===index;
-        const piece=pricedByPiece(variant?.product.category?.name,variant?.packageSize);
+        const piece=pricedByPiece(variant?.product.category?.name,variant?.packageSize,variant?.unit.symbol);
         return <tr key={item.variantId+"-"+index}>
           <td>{name}</td><td>{variant?.packageSize}</td>
           <td>{edit ? <input aria-label={"Quantity for "+label} type="number" required min={piece?1:0.001}
@@ -6323,6 +6435,7 @@ const movementTypes = [
 ];
 function InventoryList({ start, ledger }: StockActions) {
   const { data: d, fmt, can, run, busy } = useApp();
+  const inventoryValue = useInventoryValue();
   const [removing, setRemoving] = useState<Row | null>(null);
   const moved = new Set(d.movedVariants ?? d.movements.map((m:Row) => m.variantId));
   // A removed balance returns automatically when a new movement recreates it.
@@ -6342,7 +6455,12 @@ function InventoryList({ start, ledger }: StockActions) {
     [brand, setBrand] = useState(""),
     [level, setLevel] = useState("");
   const stock = (v: Row) => v.stock?.quantity ?? 0;
-  const value = (v: Row) => stockValue(v as any);
+  const totalItems = (variants: Row[]) => qty(variants.reduce((n, v) => n + stock(v), 0));
+  const today = TODAY();
+  const stockDelta = d.activity?.stockDelta ?? sum(
+    d.movements.filter((m: Row) => date(m.createdAt) === today),
+    "quantity",
+  );
   const status = (v: Row) =>
     stock(v) <= 0
       ? "Out of stock"
@@ -6350,7 +6468,7 @@ function InventoryList({ start, ledger }: StockActions) {
         ? "Low stock"
         : "In stock";
   const categories = new Map<number, Row>(d.categories.map((c: Row) => [c.id, c]));
-  const base: Row[] = inventory.filter(
+  const base: (Row & StockCost)[] = inventory.filter(
     (v: Row) =>
       matchesProduct(v.product, search, [v.packageSize, categories.get(v.product.categoryId)?.name].join(" ")) &&
       (!brand || +brand === v.product.brandId) &&
@@ -6361,6 +6479,7 @@ function InventoryList({ start, ledger }: StockActions) {
     count: base.filter((v) => status(v) === name).length,
   }));
   const rows = base.filter((v) => !level || status(v) === level);
+  const filtered = Boolean(search || category || brand || level);
   return (
     <div className="operations inventory-view">
       {removing && <Modal title="Delete stock?" onClose={() => setRemoving(null)}>
@@ -6373,16 +6492,23 @@ function InventoryList({ start, ledger }: StockActions) {
         </div>
       </Modal>}
       <section className="inventory-summary">
-        <div>
-          <Boxes aria-hidden="true" />
-          <span>Stock on Hand</span>
-          <strong>{qty(base.reduce((n, v) => n + stock(v), 0))}</strong>
+        <div className="inventory-stock">
+          <Package aria-hidden="true" />
+          <span>Total Stock Items</span>
+          <strong>{totalItems(inventory)}</strong>
+          <small>
+            <span className="stock-change">
+              {stockDelta ? (stockDelta > 0 ? "+" : "") + qty(stockDelta) + " today" : "No change"}
+            </span>
+            {filtered && <span>Filtered · {totalItems(rows)}</span>}
+          </small>
         </div>
-        {can("profit") && (
+        {inventoryValue !== null && (
           <div className="inventory-value">
-            <Wallet />
-            <span>Inventory Value</span>
-            <strong>{fmt(base.reduce((n, v) => n + value(v), 0))}</strong>
+            <Wallet aria-hidden="true" />
+            <span>Total Inventory Value</span>
+            <strong>{fmt(inventoryValue)}</strong>
+            <small>{filtered ? `Filtered · ${fmt(totalStockValue(rows))}` : "All stock at cost"}</small>
           </div>
         )}
         <div className="availability">
@@ -6431,7 +6557,7 @@ function InventoryList({ start, ledger }: StockActions) {
               <option value="">All Brands</option>
               {d.brands.map((b: Row) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
-            {(search || category || brand || level) && (
+            {filtered && (
               <button
                 className="link"
                 onClick={() => {
@@ -6511,7 +6637,7 @@ function InventoryList({ start, ledger }: StockActions) {
                     key: "stockValue",
                     label: "Value",
                     className: "mono",
-                    render: (v: Row) => fmt(value(v)),
+                    render: (v: StockCost) => fmt(stockValue(v)),
                   },
                 ]
               : []),
@@ -7189,6 +7315,7 @@ function BillingSettings() {
   const [printerName, setPrinter] = useState<string>(
     settings.printerName || "",
   );
+  const [defaultForSales, setDefaultForSales] = useState(settings.salesPrinterFallback === "default");
   const [paperSize, setPaper] = useState(settings.paperSize || "A4");
   const [autoPrint, setAutoPrint] = useState(settings.autoPrint === "true");
   const [printCopies, setCopies] = useState(settings.printCopies || "1");
@@ -7212,6 +7339,7 @@ function BillingSettings() {
   const missing = printerName && !printers.some((p) => p.name === printerName);
   const options = {
     printerName,
+    salesPrinterFallback: defaultForSales ? "default" : "dialog",
     paperSize,
     printCopies,
     autoPrint: String(Boolean(printerName) && autoPrint),
@@ -7242,7 +7370,7 @@ function BillingSettings() {
               value={printerName}
               onChange={(e) => setPrinter(e.target.value)}
             >
-              <option value="">Choose in Windows each time</option>
+              <option value="">No saved printer</option>
               {missing && (
                 <option value={printerName}>{printerName} (unavailable)</option>
               )}
@@ -7259,6 +7387,16 @@ function BillingSettings() {
           </Button>
         </div>
         {error && <p className="error">{error}</p>}
+        {!printerName && (
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={defaultForSales}
+              onChange={(e) => setDefaultForSales(e.target.checked)}
+            />
+            Send sales directly to the Windows default printer
+          </label>
+        )}
         <label className="check-label">
           <input
             type="checkbox"
@@ -7274,8 +7412,10 @@ function BillingSettings() {
             : missing
               ? "Select an available printer or refresh the list."
               : printerName
-                ? "Print sends the bill directly to this printer."
-                : "Choose a printer and confirm each bill in the Windows print dialog."}
+                ? "Print sends the bill directly to this printer. Sales print single-sided."
+                : defaultForSales
+                  ? "Print sends sales single-sided to the Windows default printer. Other documents use the print dialog."
+                  : "Choose a printer and confirm each bill in the Windows print dialog."}
         </p>
         <div className="form-grid">
           <Field label="Default paper size">
@@ -7684,7 +7824,7 @@ function Preferences() {
       {tab === "pricing" && (
         <Section
           title="Customer-specific prices"
-          subtitle="A customer price overrides the normal selling price."
+          subtitle="Shop uses this customer's price when it is below retail. Estimates use the saved price. Normal sales always use retail."
           action={
             <Button
               kind="primary"

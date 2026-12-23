@@ -23,6 +23,11 @@ export function pricedByKg(name?: string | null) {
   return ["neel", "chuna"].includes(name?.trim().toLowerCase() ?? "");
 }
 
+// Fixed packs such as 500 g Sunyre also use kg for stock conversions.
+export function soldByKg(category: string | undefined, size: string, unit: string) {
+  return pricedByKg(category) && size === "1 kg" && unit === "kg";
+}
+
 const pieceSizes = new Map<string, readonly string[]>([
   ["roller", ["Piece"]],
   ["roll buff", ["Piece"]],
@@ -31,7 +36,8 @@ const pieceSizes = new Map<string, readonly string[]>([
   ["turpentine", ["Small", "Medium", "Large"]],
 ]);
 
-export function pricedByPiece(name?: string, size?: string) {
+export function pricedByPiece(name?: string, size?: string, unit?: string) {
+  if (unit === "pc") return true;
   const sizes = pieceSizes.get(name?.trim().toLowerCase() ?? "");
   return !!sizes && (size === undefined || sizes.includes(size));
 }

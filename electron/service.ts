@@ -1,8 +1,12 @@
 import { normal, sameShade, productName } from "./shades";
 import { orderedCategories } from "./store-categories";
-import { pricedByPiece, pricedByKg, compatiblePackUnits, convertedQuantity, fixedSizes } from "./category-sizes";
+import { pricedByPiece, pricedByKg, soldByKg, compatiblePackUnits, convertedQuantity, fixedSizes } from "./category-sizes";
 import {
   returnValues,
+  catalogPrice,
+  isWholesalePrice,
+  gramsForAmount,
+  kgLabel,
   invoiceLineValues,
   prorate,
   stockValue,
@@ -49,6 +53,7 @@ type Tx = Prisma.TransactionClient;
 export type Row = Record<string, any>;
 export const billingSchema = z.object({
   printerName: z.string().max(512).default(""),
+  salesPrinterFallback: z.enum(["default", "dialog"]).default("dialog"),
   paperSize: z.enum(["A4", "A5", "58", "80"]).default("A4"),
   autoPrint: z.enum(["true", "false"]).default("false"),
   printCopies: z.coerce.number().int().min(1).max(5).default(1),
@@ -97,7 +102,12 @@ const saleLinesSchema = z.object({
   customerId: id.optional(),
   mode: z.enum(["Retail", "Wholesale"]),
   items: z
-    .array(z.object({ variantId: id, quantity }))
+    .array(z.object({
+      variantId: id,
+      quantity,
+      unitPriceCents: z.number().int().positive().max(2147483647).optional(),
+      kgAmountCents: z.number().int().positive().max(2147483647).optional(),
+    }))
     .min(1)
     .max(200),
 });
@@ -151,9 +161,12 @@ export class StoreService {
     return this.db.$transaction(work, { timeout: 20000 });
   }
   async settings() {
-    return Object.fromEntries(
+    const settings = Object.fromEntries(
       (await this.db.setting.findMany()).map((r) => [r.key, r.value]),
     );
+    // Older stores saved an empty printer name when choosing the Windows dialog.
+    settings.salesPrinterFallback ??= settings.printerName === "" ? "dialog" : "default";
+    return settings;
   }
   async status() {
     const lastBackup = this.can("backup")
@@ -388,10 +401,15 @@ export class StoreService {
       include: { stock: true },
     });
     if (delta % 1000 !== 0) {
-      const product = await tx.product.findUniqueOrThrow({
-        where: {id:variant.productId}, select:{category:{select:{name:true}}},
+      const { unit, product } = await tx.productVariant.findUniqueOrThrow({
+        where: { id: variantId },
+        select: {
+          unit: { select: { symbol: true } },
+          product: { select: { name: true, category: { select: { name: true } } } },
+        },
       });
-      assert(!pricedByPiece(product.category?.name, variant.packageSize), "Enter whole pieces for " + product.category?.name + ".");
+      assert(!pricedByPiece(product.category?.name, variant.packageSize, unit.symbol),
+        "Enter whole pieces for " + product.name + ".");
     }
     const balance = variant.stock;
     const next = (balance?.quantity || 0) + delta;
@@ -529,6 +547,10 @@ export class StoreService {
         (await store.saveMaster({ entity: "product", values: entry })).id;
       const lines: Row[] = [];
       for (const pack of packs) {
+        if (q(pack.quantity) % 1000) {
+          const unit = await tx.unit.findUniqueOrThrow({where:{id:pack.unitId}});
+          assert(unit.symbol !== "pc", "Enter whole pieces for " + entry.name + ".");
+        }
         const existing = prior?.variants.find(
           (v) => normal(v.packageSize) === normal(pack.packageSize),
         );
@@ -552,7 +574,7 @@ export class StoreService {
               values: {
                 ...pack,
                 productId,
-                wholesale: pack.wholesale ?? pack.retail,
+                wholesale: pack.wholesale ?? 0,
               },
             })
           ).id;
@@ -939,6 +961,11 @@ export class StoreService {
     });
   }
   private async saleLines(tx: Tx, p: z.infer<typeof saleLinesSchema>, purpose: "sale" | "estimate" = "sale") {
+    if (p.mode === "Wholesale") this.need("discount");
+    else assert(
+      p.items.every((line) => line.unitPriceCents === undefined),
+      "Custom prices are only available for shop sales.",
+    );
     assert(
       new Set(p.items.map((i) => i.variantId)).size === p.items.length,
       "Combine duplicate product lines",
@@ -957,20 +984,32 @@ export class StoreService {
         include: variantInclude,
       });
       assert(v.active && v.product.active, "A selected product is inactive");
-      const price =
-        customer?.prices.find((x) => x.variantId === v.id)?.price ??
-        (p.mode === "Wholesale" ? v.wholesale : v.retail);
-      const units = q(line.quantity);
       const quoting = purpose === "estimate";
-      if (quoting && pricedByPiece(v.product.category?.name, v.packageSize))
+      const savedPrice = customer?.prices.find((x) => x.variantId === v.id)?.price;
+      const price = line.unitPriceCents ?? catalogPrice(v, quoting ? "Estimate" : p.mode, savedPrice);
+      assert(
+        price !== null && (p.mode !== "Wholesale" || isWholesalePrice(price, v.retail)),
+        `Enter a wholesale price below the normal price for ${v.product.name} · ${v.packageSize}.`,
+      );
+      const units = q(line.quantity);
+      const perKg = soldByKg(v.product.category?.name, v.packageSize, v.unit.symbol);
+      if (line.kgAmountCents !== undefined) {
+        assert(perKg, "Amount entry is only available for products sold by kilogram.");
+        assert(gramsForAmount(line.kgAmountCents, price) === units,
+          "The rate or weight changed. Review the kilogram amount before continuing.");
+      }
+      const total = line.kgAmountCents ?? lineTotal(price, units);
+      if (perKg) assert(price > 0 && total > 0, "Enter a positive rate and amount for this weight.");
+      if (pricedByPiece(v.product.category?.name, v.packageSize, v.unit.symbol))
         assert(units % 1000 === 0, "Enter whole pieces for " + v.product.name + ".");
       items.push({
         variantId: v.id,
-        description: [productName(v.product), quoting && v.product.brand?.name, v.packageSize].filter(Boolean).join(" · "),
+        description: [productName(v.product), quoting && v.product.brand?.name,
+          perKg ? kgLabel(units, price, line.kgAmountCents) : v.packageSize].filter(Boolean).join(" · "),
         quantity: units,
         price,
         ...(quoting ? {} : {cost:v.cost, totalCost:issueCost(v,units)}),
-        total: lineTotal(price, units),
+        total,
       });
     }
 
@@ -1077,9 +1116,11 @@ export class StoreService {
       for (const line of p.items) {
         const v = await tx.productVariant.findUniqueOrThrow({
           where: { id: line.variantId },
-          include: { product: true },
+          include: { product: { include: { category: { select: { name: true } } } }, unit: { select: { symbol: true } } },
         });
         assert(v.active && v.product.active, "A selected product is inactive");
+        if (pricedByPiece(v.product.category?.name, v.packageSize, v.unit.symbol))
+          assert(q(line.quantity) % 1000 === 0, "Enter whole pieces for " + v.product.name + ".");
         items.push({
           variantId: v.id,
           description: `${productName(v.product)} · ${v.packageSize}`,
@@ -2010,6 +2051,7 @@ export class StoreService {
                 active: true,
                 image: true,
                 categoryId: true,
+                category: { select: { name: true } },
                 brand: { select: { name: true } },
               },
             },
@@ -2033,6 +2075,7 @@ export class StoreService {
         currency,
         paperSize,
         printerName,
+        salesPrinterFallback: settings.salesPrinterFallback,
         printCopies,
         autoPrint: settings.autoPrint,
       },

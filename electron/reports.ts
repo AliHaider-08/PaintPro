@@ -1,4 +1,5 @@
 import { productName } from "./shades";
+import { soldByKg } from "./category-sizes";
 import { loanLabel } from "./loan-label";
 import { invoiceLineValues, stockValue } from "./return-values";
 import { StoreService, Row } from "./service";
@@ -84,13 +85,22 @@ export async function report(service: StoreService, input: unknown) {
     >();
     const brands = new Map<number,string>(s.variants.map(v=>[v.id,v.product.brand?.name]));
     const saleById = new Map<number,Row>(s.sales.map(i=>[i.id,i]));
+    function productGroup(item?: Row) {
+      const pack = item?.variant;
+      const label = item?.description || "Unknown";
+      // Loose goods show the weighed amount on each receipt. Group sales and
+      // returns by the original product label, regardless of weight.
+      return pack && soldByKg(pack.product.category?.name, pack.packageSize, pack.unit.symbol)
+        ? label.replace(/ · (?:≈ )?\d+(?:\.\d+)? kg$/, " · kg")
+        : label;
+    }
     const group = (sale: Row, item?: Row) =>
       p.name === "Monthly sales"
         ? date(sale.createdAt).slice(0, 7)
         : p.name === "Brand-wise sales"
           ? brands.get(item?.variantId) || "Unbranded"
           : p.name === "Product-wise sales"
-            ? item?.description || "Unknown"
+            ? productGroup(item)
             : date(sale.createdAt);
     const add = (
       key: string,

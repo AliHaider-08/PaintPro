@@ -1,6 +1,6 @@
 {
   "name": "paintpro",
-  "version": "1.0.33",
+  "version": "1.0.40",
   "description": "Offline paint store management and point of sale",
   "author": "Devzone System",
   "private": true,
@@ -84,6 +84,8 @@
       "icon": "assets/icon.ico"
     },
     "nsis": {
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true

@@ -71,9 +71,18 @@ try {
       party = sale ? "customerId" : "supplierId";
     const fk = k + "Id",
       item = k + "ItemId";
+    // When the buyer specifies money, the bill keeps that exact amount and
+    // stock uses its nearest gram. Check the inverse only for marked kg lines.
+    const roundedKg = sale ? `AND NOT (
+      i.description GLOB '* · ≈ * kg' AND v.packageSize='1 kg' AND u.symbol='kg'
+      AND i.price>0 AND i.total>0 AND i.quantity=(i.total*1000+i.price/2)/i.price
+    )` : "";
     check(
       k + " lines",
-      `SELECT id FROM ${k}_items WHERE quantity<=0 OR price<0 OR total<>((price*quantity+500)/1000)`,
+      `SELECT i.id FROM ${k}_items i JOIN product_variants v ON v.id=i.variantId
+       JOIN units u ON u.id=v.unitId
+       WHERE i.quantity<=0 OR i.price<0 OR (u.symbol='pc' AND i.quantity%1000<>0)
+       OR (i.total<>((i.price*i.quantity+500)/1000) ${roundedKg})`,
     );
     check(
       k + " totals",

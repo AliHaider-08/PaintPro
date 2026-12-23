@@ -104,10 +104,25 @@
 .pos-layout .cart-head h3 {font-size:1.24em}
 .pos-mode {margin:.8vh .8vw 0;padding:3px}
 .pos-mode button {padding-block:.65vh}
-.pos-layout .cart-controls {padding:.65vh .85vw .9vh}
+.pos-layout .cart-controls {padding:.65vh .85vw .9vh;--buyer-height:clamp(31px,4vh,40px)}
+.cart-controls:has(.sale-pricing) {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.7em}
+.cart-buyer {position:relative;min-width:0}
 .pos-layout .cart-controls .field>span {font-size:.9em}
-.pos-layout .cart-controls select {height:clamp(31px,4vh,40px)}
-.pos-layout .cart-controls .add-pos-customer {top:.65vh}
+.pos-layout .cart-controls select {height:var(--buyer-height);text-overflow:ellipsis}
+.pos-layout .cart-controls .add-pos-customer {top:0;right:0;font-size:.88em}
+.sale-pricing>div {display:flex;height:var(--buyer-height);padding:3px;gap:2px;background:#edf0fa;border-radius:12px}
+.sale-pricing button {display:flex;gap:4px;align-items:center;padding:0 .7em;border-radius:9px;font-size:.9em;font-weight:650;color:var(--navy)}
+.sale-pricing button[aria-pressed=false]:hover {background:white}
+.sale-pricing button[aria-pressed=true] {color:white;background:var(--blue);box-shadow:0 2px 5px #15203a20}
+.sale-pricing button:last-child[aria-pressed=true] {background:var(--red)}
+.pos-layout .cart.card:has(.shop-price) {--cols:minmax(0,1.25fr) clamp(76px,5.6vw,98px) minmax(78px,1fr) minmax(0,1fr) 25px}
+.pos-layout .cart.card:has(.kg-item) {--cols:minmax(0,1.2fr) minmax(76px,.92fr) minmax(74px,1fr) minmax(84px,1.1fr) 24px}
+.kg-field {display:grid;gap:3px;min-width:0;color:#38547e;font-size:clamp(10px,.76vw,13px);font-weight:600}
+.kg-item .pos-item-price small {margin:0 0 3px;font-size:clamp(10px,.76vw,13px);color:#38547e;font-weight:600}
+.kg-field input {width:100%;min-width:0;height:33px;min-height:0;padding:0 3px;border:1px solid #a6bae2;border-radius:9px;text-align:center;font-size:clamp(12px,.92vw,16px);font-weight:650;color:var(--navy);font-variant-numeric:tabular-nums;background:#f4f8ff}
+.kg-amount input {background:#fff6f8;border-color:#e3adbe;color:var(--wine)}
+.kg-field input:focus {background:white;border-color:var(--wine)}
+.kg-field input[aria-invalid=true] {background:#ffebef;border-color:var(--wine)}
 .cart-columns,.pos-layout .pos-item {display:grid;grid-template-columns:var(--cols);align-items:center;gap:5px;text-align:center}
 .cart-columns {background:#e8eefd;font-size:.88em;font-weight:700;color:var(--navy);padding:1.15vh .8vw}
 .cart-columns span:first-child {text-align:left}
@@ -117,6 +132,8 @@
 .pos-item-name>div {min-width:0;overflow-wrap:anywhere}
 .pos-item-name b {font-size:.9em;line-height:1.2}
 .pos-item-name small {margin-top:2px;line-height:1.2}
+.pos-item-name:has(.normal-rate) {display:grid;grid-template-columns:auto minmax(0,1fr);row-gap:2px}
+.pos-item-name .normal-rate {grid-column:1/-1;font-size:clamp(10px,.76vw,13px);color:#3b5278;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .pos-mini {height:34px;width:32px;display:grid;place-items:center;flex:none}
 .pos-mini .pos-tin>span {display:none}
 .pos-mini img,.pos-mini .category-picture {width:100%;height:100%;object-fit:contain}
@@ -125,6 +142,10 @@
 .pos-item .quantity-control input {min-width:0;width:100%;font-size:12px;font-weight:600}
 .pos-item .icon-btn {color:var(--wine);width:25px}
 .pos-item-price,.pos-item strong {font-size:clamp(11px,.82vw,15px);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.pos-item .shop-price {min-width:0;width:100%;height:31px;min-height:0;padding:0 3px;text-align:center;color:var(--navy);font-size:clamp(12px,.88vw,16px);font-weight:650;border-radius:9px;border:1px solid #b2c3eb;background:#f5f8ff}
+.pos-item .shop-price:focus {background:white;border-color:var(--wine)}
+.pos-item .shop-price[aria-invalid=true] {background:#fff2f5;border-color:var(--wine)}
+.pos-layout .cart>.cart-totals>p.shop-price-error {color:var(--wine);font-size:.85em}
 .pos-layout .cart>.cart-totals {padding:1.2vh .8vw;background:linear-gradient(#eaf0ff,white);color:var(--navy)}
 .pos-layout .cart>.cart-totals>p {font-weight:600;color:inherit;margin-bottom:.7vh}
 .pos-layout .cart>.cart-totals>p b {color:inherit}
@@ -137,6 +158,7 @@
   }
   .pos-products .product-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
   .pos-mini {display:none}
+  .pos-item-name:has(.normal-rate) {grid-template-columns:minmax(0,1fr)}
   .pos-shortcuts .category-picture {display:none}
 }
 @media(max-height:790px){

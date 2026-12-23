@@ -323,6 +323,15 @@ try {
     .locator(".pos-payment")
     .getByLabel("Amount paid", { exact: false })
     .fill("50");
+  await app.evaluate(({ app }) => {
+    globalThis.paintproPrintJobs = [];
+    app.on("browser-window-created", (_event, window) => {
+      window.webContents.print = (options, callback) => {
+        globalThis.paintproPrintJobs.push(options);
+        callback(true);
+      };
+    });
+  });
   await page.getByRole("button", { name: /Complete sale/ }).click();
   await page.getByRole("dialog", { name: "Invoice preview" }).waitFor();
   assert.equal(await page.getByLabel("Invoice paper size").inputValue(), "A4");
@@ -339,6 +348,18 @@ try {
   await bill.getByText("Adnan Paint Store", { exact: true }).waitFor();
   await bill.locator(".watermark").waitFor();
   await page.screenshot({ path: path.join(directory, "invoice.png") });
+  const printJobs = () => app.evaluate(() => globalThis.paintproPrintJobs);
+  assert.equal((await printJobs()).length, 0, "Checkout waits for Print");
+  await page.getByText("Windows default printer · 1 copy · Single-sided").waitFor();
+  await page.getByRole("button", { name: "Print", exact: true }).click();
+  await page.getByText("Invoice sent to printer", {exact:true}).waitFor();
+  const direct = await printJobs();
+  assert.equal(direct.length, 1);
+  assert.equal(direct[0].silent, true);
+  assert.equal(direct[0].copies, 1);
+  assert.equal(direct[0].duplexMode, "simplex");
+  assert.equal(direct[0].deviceName, undefined);
+  assert.equal(direct[0].pageRanges, undefined, "All pages of the invoice must print");
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.locator(".pos-search input:focus").waitFor();
   await page.getByText("Your cart is empty", {exact:true}).waitFor();
@@ -515,19 +536,12 @@ try {
   assert(back.hash.length === 64);
   const usb = await bridge("backup", { usb: true });
   assert(usb.hash.length === 64);
-  await app.evaluate(({ app }) => {
-    globalThis.paintproPrintJobs = [];
-    app.on("browser-window-created", (_event, window) => {
-      window.webContents.print = (options, callback) => {
-        globalThis.paintproPrintJobs.push(options);
-        callback(true);
-      };
-    });
-  });
+  assert.equal((await printJobs()).length, 1, "PDF export must not submit a print job");
   for (const format of ["A4", "58", "80", "A5"])
     await bridge("print", { id: 1, format, operation: "print" });
-  const jobs = await app.evaluate(() => globalThis.paintproPrintJobs);
+  const jobs = (await printJobs()).slice(1);
   assert.equal(jobs.length, 4);
+  assert(jobs.every(job => job.silent && job.duplexMode === "simplex"));
   assert.equal(jobs[0].pageSize, "A4");
   assert.equal(jobs[3].pageSize, "A5");
   assert.equal(jobs[1].pageSize.width, 58000);
@@ -538,6 +552,11 @@ try {
   });
   await goto("Settings");
   await page.getByRole("button", { name: "Billing & printing" }).click();
+  await page.getByLabel("Send sales directly to the Windows default printer").uncheck();
+  await page.getByRole("button", { name: "Save billing settings" }).click();
+  await page.getByText("Billing settings saved", { exact: true }).waitFor();
+  await bridge("print", { id: 1, format: "A5", operation: "print" });
+  assert.equal((await printJobs()).at(-1).silent, false);
   await page.getByLabel("Invoice printer").selectOption("QA-Thermal");
   await page.getByLabel("Default paper size").selectOption("80");
   await page.getByLabel("Copies per invoice").selectOption("2");
@@ -554,6 +573,13 @@ try {
   assert.equal(configured[1].copies, 2);
   assert.equal(configured[1].deviceName, "QA-Thermal");
   assert.equal(configured[1].silent, true);
+  assert.equal(configured[1].duplexMode, "simplex");
+  const namedJobs = (await printJobs()).length;
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.getPrintersAsync = async () => [];
+  });
+  await assert.rejects(bridge("print", { id: 1, format: "A5", operation: "print" }), /saved printer is unavailable/);
+  assert.equal((await printJobs()).length, namedJobs, "Never reroute a missing saved printer");
   await page.getByRole("button", { name: "Cashiers", exact: true }).click();
   await page.getByRole("button", { name: "Add cashier" }).click();
   const cashierForm = page.getByRole("dialog");
@@ -590,10 +616,10 @@ try {
     .locator(".dashboard-metric strong")
     .first()
     .innerText();
-  const stockBefore = await admin
-    .locator(".dashboard-metric strong")
-    .nth(2)
-    .innerText();
+  assert.equal(await admin.getByText("Total Stock Items", {exact:true}).count(),0);
+  const valueCard = admin.getByRole("button", {name:/Inventory Value/}).locator("strong");
+  const cents = text => Math.round(Number(text.replace(/[^0-9.-]/g,""))*100);
+  const costBefore = cents(await valueCard.innerText());
   await page.locator(".signin").waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => true));
   await page.screenshot({ path: path.join(directory, "signin.png") });
@@ -654,6 +680,7 @@ try {
   await assert.rejects(bridge("openCashier"));
   const cashier = await bridge("snapshot");
   assert.deepEqual(cashier.user.permissions, ["sale"]);
+  assert.equal(await page.getByText("Inventory Value",{exact:true}).count(),0);
   assert.equal(cashier.sales.length, 0);
   assert.equal(
     await page
@@ -694,23 +721,33 @@ try {
   );
   await page.getByRole("button", { name: "Print", exact: true }).click();
   await page.getByText("Invoice sent to printer", { exact: true }).waitFor();
+  const cashierJobs = await printJobs();
+  assert.equal(cashierJobs.length, jobCount + 2);
+  assert(cashierJobs.slice(-2).every(job => job.deviceName === "QA-Thermal" &&
+    job.silent && job.duplexMode === "simplex" && job.copies === 2));
   assert.equal(
     (await bridge("snapshot")).variants[0].stock.quantity,
     beforeStock - 1000,
   );
   await admin.waitForFunction(
-    ({ salesBefore, stockBefore }) => {
-      const values = document.querySelectorAll(".dashboard-metric strong");
-      return (
-        values[0].innerText !== salesBefore &&
-        values[2].innerText !== stockBefore
-      );
-    },
-    { salesBefore, stockBefore },
+    before => document.querySelector(".dashboard-metric strong").innerText !== before,
+    salesBefore,
     { timeout: 5000 },
   );
   assert.equal((await adminCall("snapshot")).user.role, "Admin");
-  assert.equal((await adminCall("snapshot")).sales[0].userId, cashier.user.id);
+  const cashierSale = (await adminCall("snapshot")).sales[0];
+  assert.equal(cashierSale.userId, cashier.user.id);
+  assert(cashierSale.cogs > 0);
+  assert.equal(cents(await valueCard.innerText()),costBefore - cashierSale.cogs);
+  await admin.getByRole("button",{name:/Inventory Value/}).click();
+  const stockSummary = admin.locator(".inventory-stock");
+  await stockSummary.getByText("Total Stock Items", {exact:true}).waitFor();
+  const currentStock = await adminCall("snapshot", {view:"workspace"});
+  const units = currentStock.variants.reduce((n,v) => n+(v.stock?.quantity || 0),0)/1000;
+  assert.equal(Number((await stockSummary.locator("strong").innerText()).replaceAll(",","")),units);
+  const delta = currentStock.activity.stockDelta/1000;
+  assert.equal(await stockSummary.locator(".stock-change").innerText(),
+    delta ? (delta>0?"+":"")+delta.toLocaleString("en")+" today" : "No change");
   assert.equal(await page.getByLabel("Invoice paper size").inputValue(), "80");
   assert.deepEqual(errors, []);
   await app.evaluate(({ dialog }) => {
@@ -1340,7 +1377,7 @@ try {
           "Excel export",
           "backup",
           "USB backup",
-          "printer dispatch (simulated devices)",
+          "single-sided print on click, Windows default, saved printer, manual dialog and missing device",
           "restore UI",
           "cashier login, offline checkout, printing and admin sales history",
           "two-way live Admin and Cashier updates",

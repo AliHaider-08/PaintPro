@@ -30,13 +30,13 @@ In Categories, open a category, then select **Add package** for an existing prod
 
 ## Quantities and money
 
-Quantities refer to the selected packaging variant and allow three decimal places. For a one-liter variant, 0.05 means 50 mL. For a 20-liter Balti variant, 0.05 means one liter of that Balti. Capacity is used when converting packages. Prices are per selected variant unit, in the configured currency, with two decimal places.
+Quantities refer to the selected packaging variant. Enter whole numbers for pieces. For example, two 0.5 inch brushes count as 2 pieces. Measured quantities allow three decimal places. For a one-liter variant, 0.05 means 50 mL. For a 20-liter Balti variant, 0.05 means one liter of that Balti. Capacity is used when converting packages. Prices are per selected variant unit, in the configured currency, with two decimal places.
 
 Opening inventory is valued using the purchase cost entered on its variant. Purchases include discounts and additional charges in landed cost and update weighted average cost. Completed sales preserve their own historical costs, so later price edits do not rewrite previous gross profit.
 
 ## Purchase and receive
 
-Create a supplier, then use Purchases → New purchase. Choose **New product & pack** to select the category, enter a name, check the supplier’s brand and enter the packaging, quantity and per-pack prices. An empty wholesale price uses the selling price. **Add to purchase** saves the product and pack in the catalog. Stock increases only when you receive the purchase. Select products, quantities, costs, any discount and additional charges. Choose **Cash** to pay the full total now. The amount updates automatically. Choose **Udhaar** to leave the full amount due or enter a partial payment. Check the supplier balance shown for this purchase. For any immediate payment, select the payment method and account before clicking **Receive purchase**.
+Create a supplier, then use Purchases → New purchase. Choose **New product & pack** to select the category, enter a name, check the supplier’s brand and enter the packaging, quantity and per-pack prices. Leave the wholesale price blank to enter it during a Shop sale. **Add to purchase** saves the product and pack in the catalog. Stock increases only when you receive the purchase. Select products, quantities, costs, any discount and additional charges. Choose **Cash** to pay the full total now. The amount updates automatically. Choose **Udhaar** to leave the full amount due or enter a partial payment. Check the supplier balance shown for this purchase. For any immediate payment, select the payment method and account before clicking **Receive purchase**.
 
 Choose **Purchase order** when the goods have not arrived. Orders do not change stock or supplier debt. Click **Receive** once the goods arrive. Orders cannot be received twice. Record payment for a previously ordered delivery through supplier Udhaar.
 
@@ -53,13 +53,29 @@ Estimates do not reserve stock, record sales, change cash or customer balances, 
 
 1. Press **F2** to open POS.
 2. Search by product name, brand, colour or shade code. Click the correct size, or press Enter when only one result matches.
-3. Adjust quantities. The POS uses the standard selling price unless a customer-specific price is saved.
-4. Select a customer for partial or credit sales. Walk-in sales must be fully paid.
+3. Select a customer for partial or credit sales. Walk-in sales must be fully paid.
+4. Adjust quantities. Leave **Pricing** on **Normal** to use the selling price the admin set for each pack. For a shop buyer, follow the instructions below.
 5. Authorized staff can enter a fixed currency discount. Select cash, bank transfer or card and the matching account. PaintPro records the payment; it does not connect to a card terminal or banking gateway.
 6. Enter the amount received or click **Pay in full**. Press **F9** or click Complete sale.
-7. Receipts default to A4 portrait (210 × 297 mm). You can also choose A5, 58 mm or 80 mm in the invoice preview. Save a PDF or print. Under **Settings → Billing & printing**, select the Windows print dialog or a specific printer for direct printing. Choose the default paper size and copies, print a test page, then save. To install a printer, choose **Add printer in Windows**, finish setup, then click **Refresh**. Reprint through Sales History.
+7. After checkout, click **Print** in the invoice preview. PaintPro sends each page single-sided to the saved printer. New stores use the Windows default printer until you choose a printer. You can also select **Save PDF** or reprint a bill through **Sales History**.
+
+Under **Settings → Billing & printing**, choose a printer, paper size (A4, A5, 58 mm or 80 mm) and copy count. To choose a printer each time, select **No saved printer** and turn off **Send sales directly to the Windows default printer**. Leave **Print automatically after each sale** off to wait for a click on **Print**. If the printer is offline, check the Windows print queue before retrying to avoid duplicate copies. To install a printer, choose **Add printer in Windows**, finish setup, then click **Refresh**.
 
 The system rejects insufficient stock by default. Only managers and administrators can use an explicitly enabled stock override. If a transaction fails, its financial and inventory changes are rolled back together.
+
+### Sell loose goods by amount or weight
+
+Add **Chuna** or **Neel** in Point of Sale. For a product sold at Rs 100 per kg, type **120** in **Amount** to weigh out **1.2 kg**, or type **0.5** in **Weight (kg)** to charge **Rs 50**. You can enter weights to the nearest gram and amounts to two decimal places. The amount is for that item before any bill discount.
+
+When you change the rate, the last field you edited stays fixed. For an amount that falls between whole grams, PaintPro keeps the requested amount, shows the approximate weight with **≈** and deducts the nearest gram when you complete the sale. The same calculator works in temporary estimates. Prepacked products still use pack quantities.
+
+### Set a shop price for one sale
+
+Admins and managers can select **Shop** beside the customer in **Point of Sale → Sale**. The normal price appears beside each item for comparison. Shop uses a lower price saved for the customer first, then the pack's wholesale price. If neither is below the normal price, enter the agreed price in the cart.
+
+Edit the **Wholesale** unit price for each pack as needed. It must be positive and below the normal price. For example, if a pack costs Rs 100 and normally sells for Rs 120, enter Rs 115 to earn Rs 15 per pack before any discount. Choose **Normal** to restore Rs 120.
+
+Choose the buyer before editing prices. Changing the buyer after an edit, choosing **Normal**, clearing the cart or completing the sale resets the rates. The invoice and any returns use the agreed prices. The sale appears in **Wholesale sales**. Saved product prices, customer rates and temporary estimates stay unchanged.
 
 ## Collect customer debt and pay suppliers
 
@@ -106,6 +122,12 @@ A reversal corrects recorded books; it does not initiate an actual bank/card ref
 
 ## Inventory control
 
+**Total Stock Items** on the Inventory page shows the quantity on hand across the store and today's net change. When you search or filter, the matching quantity appears separately under the total.
+
+**Inventory Value** on the Dashboard shows the current cost of all stock on hand. Click it to open Inventory. The value carries over each day. Receiving stock adds its cost, selling removes the cost of the quantity sold, and a customer return restores its cost. Estimates leave the value unchanged. For example, if 10 packs cost Rs 100 each and you sell 3 at Rs 150 each, the remaining 7 packs are worth Rs 700 at cost.
+
+On the Inventory page, **Total Inventory Value** stays visible when you search or filter. **Filtered** shows the cost of the matching stock across all pages. These amounts are available to administrators and managers.
+
 Inventory shows stock, minimum levels and valuation. Open a ledger to inspect its permanent movement history. In **Stock Adjustments**, enter positive quantities and give a reason. Choose **Record damage** to deduct damaged goods. For a manual correction, choose **Adjust quantity** and select **Add stock** or **Remove stock**. Use **Opening stock** for initial inventory.
 
 Choose **Convert packs**, select the source pack, enter the number of packs to convert and select the output packaging. PaintPro calculates the output for the same product and measurement dimension. For example, one 4 L gallon yields four 1 L quarters. The output must be exact within three decimal places. Review both balances before selecting **Record change**. Cost moves with the converted material.
@@ -126,7 +148,13 @@ Gross profit is net sales after returns less historical cost of goods sold. Net 
 
 ## Backup and recovery
 
-Save open forms and finish any cashier sale before closing the main window. Choose **Back up and close** to create a fresh backup and close both windows, or **Cancel** to keep working. Closing just the cashier window leaves the main store running. If verification or a configured folder copy fails, PaintPro stays open. Check Settings → Backup & restore, correct the problem and try closing again. The prompt starts after store setup. A power failure or forced termination can bypass it.
+Save open forms and finish any cashier sale before closing the main window. After store setup, PaintPro offers three choices when you exit.
+
+- **Back up and close** creates and verifies a fresh backup before closing both windows. If the backup or a configured folder copy fails, PaintPro stays open. Check Settings → Backup & restore and try again.
+- **Close without backup** closes both windows without making a new exit backup. Saved records and existing backups are kept. This choice applies only to this exit. Daily automatic backups continue as usual.
+- **Cancel** or **Esc** keeps the store open so you can finish your work.
+
+Closing either way discards unsaved drafts. Closing just the cashier window leaves the main store running.
 
 PaintPro makes a verified daily backup while running. Use Settings → Backup & restore for a manual backup, external/USB copy, backup directory and history. Managed retention applies to the automatic/manual files generated in that folder; separately chosen USB files and pre-restore safety backups are retained.
 

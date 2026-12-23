@@ -106,6 +106,7 @@ async function outputHtml(
   operation: string,
   filename: string,
   options = billingSchema.parse({}),
+  saleInvoice = false,
 ) {
   const thermal = format === "58" || format === "80";
   const paperWidth = thermal ? Number(format) : format === "A5" ? 148 : 210;
@@ -147,8 +148,10 @@ async function outputHtml(
     await new Promise<void>((resolve, reject) =>
       printWindow.webContents.print(
         {
-          silent: Boolean(options.printerName),
-          deviceName: options.printerName,
+          silent: Boolean(options.printerName) || (saleInvoice && options.salesPrinterFallback === "default"),
+          ...(options.printerName ? { deviceName: options.printerName } : {}),
+          // Print every invoice page on a separate sheet, even on duplex printers.
+          ...(saleInvoice ? { duplexMode: "simplex" as const } : {}),
           copies: options.printCopies,
           collate: true,
           printBackground: true,
@@ -240,6 +243,7 @@ async function dispatch(
       p.operation,
       `${purchase ? "Purchase" : "Invoice"}-${number.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
       options,
+      !purchase,
     );
   }
   if (action === "export") {
@@ -304,7 +308,7 @@ async function dispatch(
     return outputHtml(window, html, options.paperSize, "print", "Test", {
       ...options,
       printCopies: 1,
-    });
+    }, true);
   }
   if (action === "snapshot" && service.can("backup")) {
     return { ...(await service.snapshot((payload as {view?:string})?.view === "workspace")), recovery: { driveFolder, recoveryMessage, recoveryWarning,
@@ -443,7 +447,8 @@ let readyToQuit = false;
 async function requestClose(main: BrowserWindow) {
   if (prompting || closing) return;
   prompting = true;
-  let failure = "Could not create the closing backup. Check folder access and disk space.";
+  let backUpOnExit = true;
+  let backupFailure: string | undefined;
   try {
     await queue;
     if (main.isDestroyed()) return;
@@ -454,28 +459,30 @@ async function requestClose(main: BrowserWindow) {
         title: "Close PaintPro",
         message: "Back up your store before closing PaintPro?",
         detail: (cashierWindow() ? "The cashier window will also close. " : "") +
-          "Only saved changes are included. Cancel to finish any unsaved work. " +
-          "PaintPro will close once the backup is verified.",
-        buttons: ["Back up and close", "Cancel"],
+          "Unsaved work will be lost. Skipping this backup leaves automatic backups enabled.",
+        buttons: ["Back up and close", "Close without backup", "Cancel"],
         defaultId: 0,
-        cancelId: 1,
+        cancelId: 2,
         noLink: true,
       });
-      if (answer.response !== 0) return;
+      if (answer.response !== 0 && answer.response !== 1) return;
+      backUpOnExit = answer.response === 0;
     }
     // Stop new requests before draining accepted work, including cashier sales.
     closing = true;
     for (const { win } of sessions.values()) win.setEnabled(false);
-    main.setTitle("PaintPro · Backing up before closing…");
-    main.setProgressBar(2);
+    main.setTitle(backUpOnExit ? "PaintPro · Backing up before closing…" : "PaintPro · Closing…");
+    if (backUpOnExit) main.setProgressBar(2);
     await queue;
-    if (configured || await service.db.user.count()) {
+    if (backUpOnExit && (configured || await service.db.user.count())) {
+      backupFailure = "Could not create the closing backup. Check folder access and disk space.";
       const directory = (await service.settings()).backupDirectory || defaultBackups;
       await completeBackup(service, await backup(service, directory));
       if (recoveryWarning) {
-        failure = recoveryMessage;
-        throw new Error(failure);
+        backupFailure = recoveryMessage;
+        throw new Error(backupFailure);
       }
+      backupFailure = undefined;
     }
     await service.db.$disconnect();
     if (backupTimer) clearInterval(backupTimer);
@@ -483,8 +490,10 @@ async function requestClose(main: BrowserWindow) {
     app.quit();
   } catch (error) {
     log(error);
-    recoveryWarning = true;
-    recoveryMessage = failure;
+    if (backupFailure) {
+      recoveryWarning = true;
+      recoveryMessage = backupFailure;
+    }
     for (const { win } of sessions.values()) win.setEnabled(true);
     if (!main.isDestroyed()) {
       main.setTitle("PaintPro");
@@ -492,8 +501,10 @@ async function requestClose(main: BrowserWindow) {
       await dialog.showMessageBox(main, {
         type: "error",
         title: "PaintPro is still open",
-        message: "Backup incomplete. PaintPro stayed open.",
-        detail: recoveryMessage + " Check Settings → Backup & restore, then try closing again.",
+        message: backupFailure ? "Backup incomplete. PaintPro stayed open." : "PaintPro could not close safely.",
+        detail: backupFailure
+          ? backupFailure + " Check Settings → Backup & restore, then try closing again."
+          : "Finish any open work and try closing again.",
         buttons: ["OK"],
       });
     }
@@ -595,7 +606,7 @@ app
       session.lastInput = Date.now();
     });
     ipcMain.handle("paintpro:call", (event, action, payload) => {
-      if (closing) return { ok: false, error: "PaintPro is backing up before closing." };
+      if (closing) return { ok: false, error: "PaintPro is closing." };
       const session = sessions.get(event.sender);
       if (!session || event.senderFrame !== event.sender.mainFrame)
         return { ok: false, error: "Untrusted request" };

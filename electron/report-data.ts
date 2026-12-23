@@ -59,6 +59,12 @@ export function reportData(
               total: detailed,
               description: detailed,
               variantId: detailed,
+              variant: name === "Product-wise sales" && {
+                select: {
+                  packageSize: true, unit: { select: { symbol: true } },
+                  product: { select: { category: { select: { name: true } } } },
+                },
+              },
             },
           },
         };

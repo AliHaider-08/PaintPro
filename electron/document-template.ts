@@ -31,7 +31,9 @@ function invoiceStyle(logo: string, sheet: boolean) {
  .watermark{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:82%;height:40%;opacity:.085;pointer-events:none}
  main{position:relative}
  .brand{width:100%;height:22mm;margin:auto;display:grid;grid-template-rows:60% 40%;grid-template-columns:100%}
- .store-mark{background-position:left center;transform:translateX(${logo === storeMark ? "-1mm" : "0"})}
+ .store-mark{background-position:left center;transform:translateX(${logo === storeMark ? (sheet ? "-3.5mm" : "-1mm") : "0"})}
+ /* Use a native bold face so PDF readers see the store name only once. */
+ header h1{font-family:"Segoe UI",Arial,sans-serif;font-weight:700}
  .sunrise-mark{width:100%;height:100%;min-height:0;object-fit:contain;object-position:left center}
  tr,.totals,.footer,header,.summary{break-inside:avoid}
  .footer{text-align:center}
@@ -120,8 +122,8 @@ function documentHtml(
   main.compact .footer{margin-top:7px;padding-top:5px}
   ${invoice ? invoiceStyle(settings.logo || storeMark, sheet) : ""}
   ${invoice && width === "A5" ? `
-  .brand,main.compact .brand{height:26mm}
-  h1{font-size:16px}
+  .brand,main.compact .brand{height:26mm;flex-basis:33%}
+  h1{font-size:18px}
   header p{font-size:12px}
   table{table-layout:fixed}
   td:first-child,th:first-child{width:39%}

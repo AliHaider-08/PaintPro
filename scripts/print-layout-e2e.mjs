@@ -61,6 +61,20 @@ try {
         const doc = document.querySelector(".estimate-preview iframe")?.contentDocument;
         return doc?.body.style.zoom && doc.documentElement.scrollWidth <= doc.documentElement.clientWidth;
       }, null, {timeout: 5000});
+      // Sales and estimates share the same A5 header. Check the rendered lines after font loading.
+      const header = modal.frameLocator("iframe").locator("header");
+      const address = header.getByText("Bin IQBAL Plaza Near Faisal Bank Shewa Adda Swabi", {exact:true});
+      assert.equal(await address.evaluate(el => {
+        const range = el.ownerDocument.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      }), 1, "The full A5 address should fit on one line");
+      assert(await header.locator("h1").evaluate(el => Number(getComputedStyle(el).fontWeight) >= 700));
+      assert(await header.evaluate(el => {
+        const mark = el.querySelector(".store-mark").getBoundingClientRect();
+        const sunrise = el.querySelector(".sunrise-mark").getBoundingClientRect();
+        return mark.left >= 0 && mark.left < sunrise.left && mark.right < el.querySelector("p").getBoundingClientRect().left;
+      }), "The store logo should sit left of Sunrise and clear of the address");
       await modal.screenshot({path:path.join(root,"estimate-preview.png"),animations:"disabled"});
       await modal.getByRole("button",{name:"Done"}).click();
       assert.equal(await page.locator(".cart-line").count(),0);

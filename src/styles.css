@@ -2081,7 +2081,7 @@ tbody tr:hover {
 .dashboard-metric:nth-child(even) {
   --accent: var(--navy);
 }
-.dashboard-metric::after {
+.dashboard-metric::after,.inventory-stock::after {
   position: absolute;
   content: "";
   z-index: -1;
@@ -2559,7 +2559,7 @@ tbody tr:hover {
   box-shadow:0 2px 3px #222d571c;
 }
 .dashboard-metric:nth-child(even) small {background:#e2ecff;}
-.dashboard-metric::after {
+.dashboard-metric::after,.inventory-stock::after {
   clip-path:polygon(0 90%,30% 75%,46% 52%,58% 58%,73% 28%,80% 35%,94% 5%,100% 10%,100% 100%,0 100%);
   background:linear-gradient(210deg,#ff94c1,#ffecf300 76%); right:0; bottom:0; height:48%;
 }
@@ -2942,7 +2942,13 @@ tbody tr:hover {
   background:linear-gradient(165deg,white,#fff1f7);box-shadow:var(--lift);
   font-size:clamp(14px,1.15vw,21px);font-weight:600;color:#300d29;
 }
-.inventory-summary>.inventory-value {flex:1.15}
+.inventory-summary>.inventory-stock {flex:1.2;row-gap:.18em;background:#fff}
+.inventory-summary>.inventory-value {flex:1.35;row-gap:.18em}
+.inventory-summary>:is(.inventory-stock,.inventory-value)>svg {grid-row:span 3}
+.inventory-summary small {font-weight:500;color:#654058;font-size:.8em;font-variant-numeric:tabular-nums}
+.inventory-summary strong {font-variant-numeric:tabular-nums}
+.inventory-stock small {display:flex;align-items:center;flex-wrap:wrap;gap:.25em .65em}
+.inventory-stock .stock-change {padding:.2em .65em;border-radius:2em;background:#ffe4ef;color:var(--wine);font-weight:600}
 .inventory-value::before,.inventory-value::after {
   content:"";position:absolute;z-index:-1;right:-16%;bottom:-62%;height:100%;width:60%;
   border-radius:50%;background:#fa82b2;opacity:.24;transform:rotate(-24deg)
@@ -3350,9 +3356,10 @@ tbody tr:hover {
 .loan-impact b {color:var(--wine);margin-left:6px}
 
 /* Admin financial summary */
-.privacy-card {text-align:left;color:var(--navy);cursor:pointer}
-.privacy-card:hover {outline:2px solid #bf124740}
-.privacy-card small {display:inline-flex;align-items:center;gap:4px}
+button.dashboard-metric {text-align:left;color:var(--navy);cursor:pointer}
+button.dashboard-metric:hover {outline:2px solid #bf124740}
+button.dashboard-metric small {display:inline-flex;align-items:center;gap:4px}
+button.dashboard-metric small svg {width:13px}
 .privacy-prompt {max-width:400px;margin:auto;padding:18px 10px 26px}
 .privacy-prompt>div:first-child {display:flex;align-items:center;gap:12px;margin-bottom:22px;font-size:18px;color:var(--navy)}
 .privacy-prompt>div:first-child svg {background:#ffedf3;color:var(--wine);border-radius:50%;width:52px;height:52px;padding:12px}

@@ -28,7 +28,7 @@ For a client handoff, build the single Windows installer with the following comm
 npm run dist:client
 ```
 
-Send only `release/PaintPro Setup 1.0.33.exe`. The client recovery ZIP contains restore instructions only. Retain the installer separately from the store's database backups. A new computer starts at account setup. For upgrades, make a verified database backup before installing.
+Send only `release/PaintPro Setup 1.0.34.exe`. The client recovery ZIP contains restore instructions only. Retain the installer separately from the store's database backups. A new computer starts at account setup. For upgrades, make a verified database backup before installing.
 
 For an internal developer build, the following command includes a copy of the project source in the recovery ZIP. Keep that build and its backups private.
 

@@ -1,5 +1,5 @@
 import {compatiblePackUnits,categorySizes,convertedQuantity,packDefaults,fixedSizes} from "../electron/category-sizes";
-import { previewAmount, stockValue } from "../electron/return-values";
+import { gramsForAmount, previewAmount, stockValue, totalStockValue } from "../electron/return-values";
 import { privacyRange } from "../src/privacy-range";
 import { storeCategories } from "../electron/store-categories";
 import { describe, it, expect, afterEach } from "vitest";
@@ -11,18 +11,33 @@ import { invoiceHtml, purchaseBillHtml, estimateHtml } from "../electron/printin
 import { excelWorkbook } from "../electron/excel";
 import { unzipSync, strFromU8 } from "fflate";
 import path from "node:path";
-import { mkdir, writeFile, readFile, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile, readFile, readdir } from "node:fs/promises";
 const services: StoreService[] = [];
+const testRoot = path.resolve("test-results");
+const testDirectories: string[] = [];
 afterEach(async () => {
   await Promise.all(services.splice(0).map((s) => s.db.$disconnect()));
+  for (const directory of testDirectories.splice(0)) {
+    const target = await realpath(directory);
+    if (path.dirname(target) !== testRoot || target !== directory)
+      throw new Error("Unexpected test directory");
+    await rm(target, { recursive: true, maxRetries: 5 });
+  }
 });
-async function fixture(stock = 20) {
-  const directory = path.resolve("test-results", crypto.randomUUID());
-  await mkdir(directory, { recursive: true });
+async function emptyStore() {
+  await mkdir(testRoot, { recursive: true });
+  if (await realpath(testRoot) !== testRoot)
+    throw new Error("Unexpected test root");
+  const directory = await mkdtemp(path.join(testRoot, "unit-"));
+  testDirectories.push(directory);
   const file = path.join(directory, "test.db");
   const migrations = path.resolve("prisma/migrations");
   const s = new StoreService(await initialize(file, migrations));
   services.push(s);
+  return { s, directory, file, migrations };
+}
+async function fixture(stock = 20) {
+  const { s, directory, file, migrations } = await emptyStore();
   await s.setup({
     name: "Test Admin",
     username: "admin",
@@ -97,6 +112,19 @@ async function fixture(stock = 20) {
   };
 }
 describe("PaintPro transactional operations", () => {
+  it("starts in first-time setup with no demo accounts, stock or transactions", async () => {
+    const { s } = await emptyStore();
+    expect(await s.status()).toMatchObject({ setup: true, user: null });
+    expect(await s.db.user.count()).toBe(0);
+    expect(await s.db.customer.count()).toBe(0);
+    expect(await s.db.supplier.count()).toBe(0);
+    expect(await s.db.product.count()).toBe(0);
+    expect(await s.db.stockMovement.count()).toBe(0);
+    expect(await s.db.purchase.count()).toBe(0);
+    expect(await s.db.sale.count()).toBe(0);
+    expect(await s.db.loanEntry.count()).toBe(0);
+    expect(await s.db.cashTransaction.count()).toBe(0);
+  });
   it("keeps compact balances and targeted histories equivalent to the full snapshot", async () => {
     const f = await fixture();
     const first = await f.sale(2, 100);
@@ -378,7 +406,7 @@ describe("PaintPro transactional operations", () => {
     expect(s.accounts[0].balance).toBe(30000);
     expect(s.movements[0].type).toBe("SALE");
   });
-  it("uses wholesale and customer-specific pricing from the database", async () => {
+  it("uses the pack selling price for Normal and lower saved prices for Shop", async () => {
     const f = await fixture();
     await f.s.sale({
       mode: "Wholesale",
@@ -393,8 +421,117 @@ describe("PaintPro transactional operations", () => {
         price: 120,
       },
     });
-    await f.sale(1, 120);
+    await f.sale(1, 150);
+    expect((await f.s.snapshot()).sales[0].total).toBe(15000);
+    await f.s.sale({
+      mode: "Wholesale", customerId: f.customer.id, expectedSubtotal: 12000,
+      items: [{ variantId: f.variant.id, quantity: 1 }],
+      payment: { amount: 120, accountId: f.account.id },
+    });
     expect((await f.s.snapshot()).sales[0].total).toBe(12000);
+  });
+  it("lets the admin charge 115 instead of 120 on one shop bill even for a legacy pack", async () => {
+    const { s, variant, account, sale } = await fixture();
+    const variantId = variant.id;
+    await s.db.productVariant.update({
+      where: { id: variantId }, data: { retail: 12000, wholesale: 12000 },
+    });
+    const shop = (unitPriceCents?: number) => s.sale({
+      mode: "Wholesale", items: [{ variantId, quantity: 1, unitPriceCents }],
+      payment: { amount: 115, accountId: account.id },
+    });
+    for (const invalid of [undefined, 12000, 12001]) {
+      await expect(shop(invalid)).rejects.toThrow("below the normal price");
+    }
+    const discounted = await shop(11500);
+    const regular = await sale(1, 120);
+    expect(await s.db.sale.findUnique({ where: { id: discounted.id } })).toMatchObject({
+      mode: "Wholesale", total: 11500, cogs: 10000,
+    });
+    expect(await s.db.sale.findUnique({ where: { id: regular.id } })).toMatchObject({
+      mode: "Retail", total: 12000, cogs: 10000,
+    });
+    expect((await s.snapshot()).variants[0]).toMatchObject({
+      retail: 12000, wholesale: 12000, stock: { quantity: 18000 },
+    });
+  });
+  it("bills a shop's negotiated price once and uses it for Udhaar, returns and reporting", async () => {
+    const { s, customer, variant, account, sale } = await fixture();
+    const customerId = customer.id, variantId = variant.id;
+    await s.saveMaster({
+      entity: "customerPrice", values: { customerId, variantId, price: 120 },
+    });
+    const bill = await s.sale({
+      mode: "Wholesale", customerId, expectedSubtotal: 25110, discount: 1.10,
+      items: [{ variantId, quantity: 2, unitPriceCents: 12555 }],
+      payment: { amount: 100, accountId: account.id },
+    });
+    const line = await s.db.saleItem.findFirstOrThrow({ where: { saleId: bill.id } });
+    expect(line).toMatchObject({ price: 12555, total: 25110, totalCost: 20000 });
+    expect((await s.snapshot()).sales[0]).toMatchObject({
+      mode: "Wholesale", subtotal: 25110, total: 25000, outstanding: 15000,
+    });
+    expect(await invoiceHtml(s, bill.id, "A5")).toContain("PKR 125.55");
+    await s.returnInvoice({
+      type: "SALE", invoiceId: bill.id, reason: "One pack returned",
+      items: [{ itemId: line.id, quantity: 1 }], accountId: account.id,
+    });
+    const view = await s.snapshot();
+    expect(view.customers[0].balance).toBe(2500);
+    expect(view.variants[0]).toMatchObject({ retail: 15000, wholesale: 13000, stock: { quantity: 19000 } });
+    const today = new Date().toLocaleDateString("en-CA");
+    const sales = await report(s, { name: "Wholesale sales", from: today, to: today });
+    expect(sales.rows[0]).toMatchObject({ Returns: "PKR 125.00", "Net sales": "PKR 125.00" });
+    const next = await sale(1, 150);
+    expect(await s.db.sale.findUnique({ where: { id: next.id } })).toMatchObject({
+      mode: "Retail", total: 15000,
+    });
+  });
+  it("keeps shop rates independent and requires an agreed price for an unpriced pack", async () => {
+    const { s, product, variant, unit, account } = await fixture();
+    const pack = await s.saveMaster({
+      entity: "variant",
+      values: {
+        productId: product.id, unitId: unit.id, packageSize: "2 liters",
+        capacity: 2, cost: 200, retail: 290, wholesale: 0, openingStock: 5,
+      },
+    });
+    await expect(s.sale({
+      mode: "Wholesale", items: [{ variantId: pack.id, quantity: 1 }],
+      payment: { amount: 290, accountId: account.id },
+    })).rejects.toThrow("below the normal price");
+    const bill = await s.sale({
+      mode: "Wholesale",
+      items: [
+        { variantId: variant.id, quantity: 1.5, unitPriceCents: 12001 },
+        { variantId: pack.id, quantity: 2, unitPriceCents: 27000 },
+      ],
+      expectedSubtotal: 72002, payment: { amount: 720.02, accountId: account.id },
+    });
+    const lines = await s.db.saleItem.findMany({ where: { saleId: bill.id }, orderBy: { id: "asc" } });
+    expect(lines).toMatchObject([
+      { variantId: variant.id, price: 12001, total: 18002 },
+      { variantId: pack.id, price: 27000, total: 54000 },
+    ]);
+  });
+  it("rejects unauthorized or invalid shop prices before posting anything", async () => {
+    const { s, variant, account } = await fixture();
+    const item = { variantId: variant.id, quantity: 1 };
+    const payload = {
+      mode: "Wholesale", items: [{ ...item, unitPriceCents: 10500 }],
+      payment: { amount: 105, accountId: account.id },
+    };
+    await expect(s.sale({ ...payload, mode: "Retail" })).rejects.toThrow("only available for shop sales");
+    await expect(s.estimate({ items: payload.items, prices: [10500] })).rejects.toThrow("only available for shop sales");
+    for (const unitPriceCents of [0, -1, 12.5, 2147483648, null, "10500"]) {
+      await expect(s.sale({ ...payload, items: [{ ...item, unitPriceCents }] })).rejects.toThrow();
+    }
+    await expect(s.sale({ ...payload, expectedSubtotal: 13000 })).rejects.toThrow("Prices changed");
+    s.user = { ...s.user, role: "Cashier", permissions: ["sale"] };
+    await expect(s.sale(payload)).rejects.toThrow("permission");
+    expect(await s.db.sale.count()).toBe(0);
+    expect(await s.db.cashTransaction.count()).toBe(0);
+    expect((await s.snapshot()).variants[0].stock?.quantity).toBe(20000);
   });
   it("rejects negative stock and rolls back every financial change", async () => {
     const f = await fixture(1);
@@ -810,9 +947,18 @@ describe("PaintPro transactional operations", () => {
       const values = {categoryId:category.id, name:"QA "+category.name, packs};
       const result = await s.saveMaster({entity:"purchaseProduct",values}) as {id:number;lines:{variantId:number;quantity:number;price:number}[]};
       expect(result.lines, category.name).toHaveLength(sizes.length);
-      await s.purchase({supplierId:supplier.id, items:result.lines, payment:{amount:0}});
+      const received = await s.purchase({supplierId:supplier.id, items:result.lines, payment:{amount:0}});
+      const purchased = await s.db.purchase.findUniqueOrThrow({where:{id:received.id}});
+      expect(purchased.total, category.name).toBe(3000 * sizes.length);
       const items = result.lines.map(({variantId}) => ({variantId, quantity:1}));
-      await s.sale({mode:"Retail",items,payment:{amount:20*items.length,accountId:account.id}});
+      const bill = await s.sale({mode:"Retail",items,payment:{amount:20*items.length,accountId:account.id}});
+      const posted = await s.db.sale.findUniqueOrThrow({where:{id:bill.id},include:{items:true}});
+      expect(posted.total, category.name).toBe(2000 * sizes.length);
+      expect(posted.cogs, category.name).toBe(1000 * sizes.length);
+      expect(posted.items, category.name).toHaveLength(sizes.length);
+      for (const line of posted.items) {
+        expect(line, category.name).toMatchObject({quantity:1000,price:2000,total:2000,totalCost:1000});
+      }
       for (const {variantId} of items) {
         expect(ids.has(variantId), category.name).toBe(false);
         ids.add(variantId);
@@ -863,7 +1009,7 @@ describe("PaintPro transactional operations", () => {
     const fresh = (await f.s.snapshot()).variants.find(
       (v) => v.id === pack.id,
     )!;
-    expect(fresh.wholesale).toBe(fresh.retail);
+    expect(fresh.wholesale).toBe(0);
     expect(fresh.stock?.quantity ?? 0).toBe(0);
     expect(fresh.product.brand?.name).toBe(values.brandName);
   });
@@ -1782,6 +1928,21 @@ describe("Exact invoice and stock values", () => {
       items: [{ itemId: item.id, quantity }],
     });
   }
+  it("shows the same remaining inventory cost after purchases, estimates, sales and returns", async () => {
+    const f = await fixture(0);
+    const total = async () => totalStockValue((await f.s.snapshot(true)).variants);
+    expect(await total()).toBe(0);
+    await buy(f, 10, 100, 50, 500, 20);
+    expect(await total()).toBe(97000);
+    await f.s.estimate({items:[{variantId:f.variant.id,quantity:4}],prices:[15000]});
+    expect(await total()).toBe(97000);
+    await f.sale(4, 300, 20);
+    expect(await total()).toBe(58200);
+    await back(f, "SALE", 1);
+    expect(await total()).toBe(67900);
+    await back(f, "PURCHASE", 2);
+    expect(await total()).toBe(48500);
+  });
   it("cross checks purchase to partial sale to return and profit", async () => {
     const f = await fixture(0);
     await buy(f, 10, 100, 50, 500, 20);
@@ -2181,6 +2342,8 @@ it("prices Patta Regmal purchases and sales by the foot", async () => {
 });
 
 it.each([
+  ["Brushes","0.5 inch"],
+  ["Chonnatube","Piece"],
   ["Waterproof Regmal","Piece"],
   ["Turpentine","Medium"],
   ["Roller","Piece"],
@@ -2198,10 +2361,37 @@ it.each([
   }}) as {id:number;lines:{variantId:number;quantity:number;price:number}[]};
   const purchase=await s.purchase({supplierId:supplier.id,items:pack.lines,payment:{amount:0}});
   expect((await s.db.purchase.findUniqueOrThrow({where:{id:purchase.id}})).total).toBe(12000);
+  const half = [{variantId:pack.id,quantity:0.5}];
+  const before = await s.snapshot();
+  await expect(s.estimate({items:half,prices:[2000]})).rejects.toThrow("whole pieces");
+  await expect(s.sale({mode:"Retail",items:half,payment:{amount:10,accountId:account.id}})).rejects.toThrow("whole pieces");
+  for (const status of ["ORDERED","RECEIVED"]) {
+    await expect(s.purchase({status,supplierId:supplier.id,items:[{...half[0],price:10}],payment:{amount:0}})).rejects.toThrow("whole pieces");
+  }
   await expect(s.adjustment({variantId:pack.id,quantity:0.5,reason:"Check"})).rejects.toThrow("whole pieces");
+  expect(await s.snapshot()).toEqual(before);
   const sale=await s.sale({mode:"Retail",items:[{variantId:pack.id,quantity:5}],payment:{amount:100,accountId:account.id}});
   expect((await s.db.sale.findUniqueOrThrow({where:{id:sale.id}})).total).toBe(10000);
   expect((await s.db.stockBalance.findUniqueOrThrow({where:{variantId:pack.id}})).quantity).toBe(7000);
+});
+
+it("converts a currency amount to the nearest whole gram within stock limits", () => {
+  expect(gramsForAmount(12000, 10000)).toBe(1200);
+  expect(gramsForAmount(5000, 15000)).toBe(333);
+  expect(gramsForAmount(10000, 15000)).toBe(667);
+  expect(gramsForAmount(1001, 2000)).toBe(501);
+  expect(gramsForAmount(1, 10000)).toBe(0);
+  expect(gramsForAmount(12000, 0)).toBe(0);
+  expect(gramsForAmount(2147483647, 1)).toBe(0);
+});
+
+it("rejects a money amount on products that aren't sold by kilogram", async () => {
+  const { s, variant, account } = await fixture();
+  await expect(s.sale({
+    mode: "Retail", items: [{ variantId: variant.id, quantity: 1, kgAmountCents: 15000 }],
+    payment: { amount: 150, accountId: account.id },
+  })).rejects.toThrow("only available for products sold by kilogram");
+  expect(await s.db.sale.count()).toBe(0);
 });
 
 it.each(["Neel", "Chuna"])("prices %s purchases and sales by the kilogram", async (name) => {
@@ -2219,4 +2409,39 @@ it.each(["Neel", "Chuna"])("prices %s purchases and sales by the kilogram", asyn
   const sale=await s.sale({mode:"Retail",items:[{variantId:pack.id,quantity:0.5}],payment:{amount:10,accountId:account.id}});
   expect((await s.db.sale.findUniqueOrThrow({where:{id:sale.id}})).total).toBe(1000);
   expect((await s.db.stockBalance.findUniqueOrThrow({where:{variantId:pack.id}})).quantity).toBe(12000);
+  const variantId = pack.id;
+  await s.db.productVariant.update({where:{id:variantId}, data:{retail:10000,wholesale:9000}});
+  const item = { variantId, quantity: 1.2, kgAmountCents: 12000 };
+  const before = await s.snapshot();
+  const quote = await s.estimate({ items:[item], prices:[10000] });
+  expect(quote.items[0]).toMatchObject({quantity:1200, price:10000, total:12000});
+  expect(await s.snapshot()).toEqual(before);
+  const payment = { amount:120, accountId:account.id };
+  await expect(s.sale({mode:"Retail", items:[{...item, quantity:1.3}], payment})).rejects.toThrow("rate or weight changed");
+  await expect(s.sale({mode:"Wholesale", items:[item], payment})).rejects.toThrow("rate or weight changed");
+  const bill = await s.sale({mode:"Retail", items:[item], payment});
+  expect(await invoiceHtml(s,bill.id,"A5")).toContain("1.2 kg");
+  const sold = await s.db.saleItem.findFirstOrThrow({where:{saleId:bill.id}});
+  expect(sold).toMatchObject({quantity:1200,price:10000,total:12000,totalCost:1200});
+  const stock = async () => (await s.db.stockBalance.findUniqueOrThrow({where:{variantId}})).quantity;
+  expect(await stock()).toBe(10800);
+  const rounded = await s.sale({
+    mode:"Wholesale", items:[{...item, quantity:1.333}], payment,
+  });
+  const row = await s.db.saleItem.findFirstOrThrow({where:{saleId:rounded.id}});
+  expect(row).toMatchObject({quantity:1333,price:9000,total:12000});
+  expect(await invoiceHtml(s,rounded.id,"80")).toContain("≈ 1.333 kg");
+  expect(await stock()).toBe(9467);
+  const returned = await s.returnInvoice({
+    type:"SALE",invoiceId:rounded.id,accountId:account.id,reason:"Return loose goods",
+    items:[{itemId:row.id,quantity:1.333}],
+  });
+  expect(returned.total).toBe(12000);
+  expect(await stock()).toBe(10800);
+  const day = new Date().toLocaleDateString("en-CA");
+  const products = await report(s,{name:"Product-wise sales",from:day,to:day});
+  expect(products.rows).toHaveLength(1);
+  expect(products.rows[0]).toMatchObject({
+    Quantity:1.7, Sales:"PKR 250.00", Returns:"PKR 120.00", "Net sales":"PKR 130.00",
+  });
 });

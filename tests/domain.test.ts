@@ -19,6 +19,7 @@ import {
   issueCost,
   returnValues,
   stockValue,
+  totalStockValue,
 } from "../electron/return-values";
 import {
   amount,
@@ -103,6 +104,15 @@ describe("Invoice and stock arithmetic", () => {
       expect(issueCost(item, 3000)).toBe(300 + remainder);
       expect(issueCost(item, 3000)).toBe(stockValue(item));
     }
+  });
+  it("sums stock at cost across packs, fractional weights and empty balances", () => {
+    expect(totalStockValue([])).toBe(0);
+    expect(totalStockValue([
+      {cost: 10000, stock: {quantity: 1200}},
+      {cost: 2500, stock: {quantity: 3000, remainder: 1}},
+      {cost: 3500, stock: null},
+      {cost: 9500, stock: {quantity: 0}},
+    ])).toBe(19501);
   });
   it("refuses unsupported payment methods and invalid accounts", () => {
     expect(paymentSchema.safeParse({ method: "unknown" }).success).toBe(false);
